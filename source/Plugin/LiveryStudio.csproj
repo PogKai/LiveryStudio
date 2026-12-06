@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>LiveryStudio</AssemblyName>
+    <LangVersion>7.3</LangVersion>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <Target Name="NeedKsp" BeforeTargets="ResolveAssemblyReferences" Condition="'$(KSP)' == ''">
+    <Error Text="Pass your Kerbal Space Program folder: -p:KSP=path" />
+  </Target>
+  <ItemGroup>
+    <Reference Include="$(KSP)\KSP_x64_Data\Managed\UnityEngine*.dll"><Private>false</Private></Reference>
+    <Reference Include="$(KSP)\KSP_x64_Data\Managed\Assembly-CSharp.dll"><Private>false</Private></Reference>
+    <Reference Include="$(KSP)\KSP_x64_Data\Managed\netstandard.dll"><Private>false</Private></Reference>
+    <Reference Include="$(KSP)\KSP_x64_Data\Managed\System.Memory.dll"><Private>false</Private></Reference>
+    <Reference Include="$(KSP)\KSP_x64_Data\Managed\System.Buffers.dll"><Private>false</Private></Reference>
+    <Reference Include="$(KSP)\KSP_x64_Data\Managed\System.Runtime.CompilerServices.Unsafe.dll"><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

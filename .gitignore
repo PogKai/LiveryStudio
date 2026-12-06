@@ -1,0 +1,10 @@
+build/
+dist/
+bin/
+obj/
+Library/
+Temp/
+Logs/
+Bundles/
+*.dll
+*.user
