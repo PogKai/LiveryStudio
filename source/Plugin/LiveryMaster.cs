@@ -426,8 +426,11 @@ namespace LiveryStudio
             float width = p.scale * aspect, height = p.scale, depth = Mathf.Max(.0001f, p.depth);
             var frame = p.root.transform;
             p.cullCentre = parent.transform.InverseTransformPoint(frame.position); p.cullRadius = .5f * new Vector2(width, height).magnitude + Mathf.Abs(p.depth);
+            // View pieces (old and new liveries) are trimmed to faces of their view, so they take Bake's full depth and keep meshes just past the nominal depth.
+            bool viewPiece = Array.IndexOf(LiveryPainter.ViewNames, p.layer) >= 0;
+            float reach = viewPiece ? depth * OwnPaint.DepthScale : depth;
             var box = new Bounds(frame.position, Vector3.zero);
-            for (int i = 0; i < 8; i++) box.Encapsulate(frame.TransformPoint(new Vector3(((i & 1) - .5f) * width, (((i >> 1) & 1) - .5f) * height, (((i >> 2) & 1) - .5f) * depth)));
+            for (int i = 0; i < 8; i++) box.Encapsulate(frame.TransformPoint(new Vector3(((i & 1) - .5f) * width, (((i >> 1) & 1) - .5f) * height, (((i >> 2) & 1) - .5f) * reach)));
             box.Expand(.02f);
             foreach (var r in PaintableRenderers(parent))
             {
@@ -451,6 +454,7 @@ namespace LiveryStudio
 
 
         void Render(Camera camera) { if (part != null) Draw(pieces, camera); }
+
 
         static void Draw(List<Piece> list, Camera camera)
         {

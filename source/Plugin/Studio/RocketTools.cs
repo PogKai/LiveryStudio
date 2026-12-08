@@ -7,7 +7,7 @@ namespace LiveryStudio
     public sealed partial class Paint3D
     {
         bool bandOnePart, bandFuselage = true;
-        float camoScale = 1, camoDensity = 1; int camoSeed = 1, camoCount = 3;
+        float camoScale = SplinterBaseScale, camoDensity = 1; int camoSeed = SplinterBaseSeed, camoCount = 3; bool camoUnderside = true;
 
         // Paints every surface between two stations along the craft: heights on a rocket, nose to tail on a plane.
         void ApplyBand(Vector3 a, Vector3 b, int partId)
@@ -53,18 +53,30 @@ namespace LiveryStudio
         void PrepareCamo(bool refit)
         {
             camoList = CamoList();
-            var top = frames[0]; int downward = SurfaceFill.Pack(-top.normal); var timer = System.Diagnostics.Stopwatch.StartNew();
+            var top = frames[0]; int downward = SurfaceFill.Pack(-top.normal);
             bool splinter = camoStyle == CamoPattern.Style.Splinter, digital = camoStyle == CamoPattern.Style.Digital;
             float metres = splinter ? camoScale : camoScale * (digital ? 1.9f : camoStyle == CamoPattern.Style.Aggressor ? .95f : 1.7f);
-            camoPattern = new CamoPattern.Mix2(camoStyle, camoList.Length, metres, camoSeed, camoDensity); camoFins = new HashSet<int>();
-            if (splinter)
+            bool patches = camoStyle == CamoPattern.Style.Patches;
+            if (refit)
             {
-                var surface = CamoSurface(top, downward, camoFins);
-                if (refit || camoShapes == null) { camoPattern.Fit(surface); camoShapes = new List<CamoPattern.CamoShape>(camoPattern.Shapes); }
-                else camoPattern.Use(camoShapes);
-                Debug.Log("[Studio] camo splinter " + camoShapes.Count + " shapes, fins " + camoFins.Count + ", " + (refit ? "placed" : "kept") + " in " + timer.Elapsed.TotalMilliseconds.ToString("0") + " ms");
+                camoLegacyPatches = false;
+                if (!patches || camoCount != 3) camoArctic = false;
+                else if (MatchesCamoPalette(ArcticPatches)) camoArctic = true;
+                if (!digital || camoCount != 4) camoWoodland = false;
+                else if (MatchesCamoPalette(DigitalWoodland)) camoWoodland = true;
             }
-            else camoShapes = null;
+            CamoPattern.Mix2.UseFlow = patches && camoFlow;
+            camoPattern = new CamoPattern.Mix2(camoStyle, camoList.Length, metres, camoSeed, camoDensity, camoArctic, camoWoodland);
+            camoFins = new HashSet<int>();
+            if (splinter || (patches && !camoLegacyPatches))
+            {
+                float[] surface = CamoSurface(top, downward, splinter, camoFins, out float[] underSurface, out float[] physicalTop);
+                camoPattern.MeasureSurface(physicalTop, RocketLayout);
+                if (!splinter || refit || camoShapes == null) camoPattern.Fit(surface, camoUnderside ? underSurface : null, camoAggressorBaseline, camoDensity);
+                else camoPattern.Use(camoShapes);
+                if (splinter) camoShapes = new List<CamoPattern.CamoShape>(camoPattern.Shapes);
+            }
+            if (!splinter) camoShapes = null;
             // Digital squares keep hard edges: one sample, no in-between colours to store.
             camoSamples = new Vector3[4][];
             for (int v = 0; v < 4; v++)
@@ -75,21 +87,24 @@ namespace LiveryStudio
         }
 
         // The pattern's colour at one pixel of a view.
-        Color32 CamoPixel(int view, int x, int y)
+        // The underside reads the same pattern from a far-off place, so it matches in style but not in shape.
+        Vector3 UndersideShift(LiveryFrame top) { return top.right * CamoPattern.Mix2.UnderShift; }
+
+        Color32 CamoPixel(int view, int x, int y, bool under = false)
         {
-            var top = frames[0]; var centre = PixelWorld(view, x, y) - top.centre; var offsets = camoSamples[view];
+            var top = frames[0]; var centre = PixelWorld(view, x, y) - top.centre + (under ? UndersideShift(top) : Vector3.zero); var offsets = camoSamples[view];
             bool fin = camoFins.Contains(owner[view][y * cw[view] + x]); int r = 0, g = 0, b = 0, n = offsets.Length;
             foreach (var offset in offsets)
             {
                 var p = centre + offset; float across = Vector3.Dot(p, top.right), height = Vector3.Dot(p, top.normal);
                 if (fin) CamoPattern.Mix2.Unfold(ref across, ref height);
-                var c = camoList[camoPattern.At(across, height, Vector3.Dot(p, top.up))];
+                var c = camoList[camoPattern.At(across, height, Vector3.Dot(p, top.up), under)];
                 r += c.r; g += c.g; b += c.b;
             }
             return new Color32((byte)((r + n / 2) / n), (byte)((g + n / 2) / n), (byte)((b + n / 2) / n), 255);
         }
 
-        // Paints the camouflage layer afresh, as one undo step. It goes under the other paint; the underside is left alone on a plane.
+        // Paints the camouflage layer afresh, as one undo step. It goes under the other paint; the underside is left alone on a plane unless Underside is on.
         void RebuildCamo(bool refit)
         {
             FinishDrag(); EndSheetTransform(true);
@@ -101,7 +116,7 @@ namespace LiveryStudio
             if (sheet == null) { stroke.sheetList = ListNow(); sheet = NewSheet(CamoLayer); sheets.Insert(0, sheet); }
             for (int v = 0; v < 4; v++)
             {
-                if (!rocket && v == 1) continue;
+                if (!rocket && v == 1 && !camoUnderside) continue;
                 int view = v, W = cw[v], H = ch[v], key = sheet.id * 4 + v;
                 var into = new Color32[W * H]; var intoMaterial = new byte[W * H]; var map = owner[v]; var facing = facet[v]; float strength = opacity;
                 stroke.px[key] = PixelsOf(sheet, v) ?? new Color32[W * H]; stroke.mi[key] = MaterialsOf(sheet, v) ?? new byte[W * H];
@@ -109,8 +124,9 @@ namespace LiveryStudio
                 {
                     for (int x = 0; x < W; x++)
                     {
-                        int i = y * W + x; if (map[i] == 0 || (!rocket && SurfaceFill.Cosine(facing[i], downward) > .35f)) continue;
-                        var c = CamoPixel(view, x, y); c.a = (byte)(strength * 255 + .5f); into[i] = c; intoMaterial[i] = matIndex;
+                        int i = y * W + x; if (map[i] == 0) continue;
+                        bool under = !rocket && SurfaceFill.Cosine(facing[i], downward) > .35f; if (under && !camoUnderside) continue;
+                        var c = CamoPixel(view, x, y, under); c.a = (byte)(strength * 255 + .5f); into[i] = c; intoMaterial[i] = matIndex;
                     }
                 });
                 SetPixels(sheet, v, into, intoMaterial); MarkAll(v);
@@ -121,28 +137,38 @@ namespace LiveryStudio
         }
 
         // One point per 15 cm of painted surface, and the flying surfaces that stand upright.
-        float[] CamoSurface(LiveryFrame top, int downward, HashSet<int> fins)
+        float[] CamoSurface(LiveryFrame top, int downward, bool unfoldFins, HashSet<int> fins, out float[] underFlat, out float[] physicalTop)
         {
-            var points = new List<Vector3>(); var ids = new List<int>(); var seen = new HashSet<Vector3Int>(); var wings = new Dictionary<int, bool>();
+            var points = new List<Vector3>(); var ids = new List<int>(); var below = new List<bool>(); var seen = new HashSet<Vector3Int>(); var wings = new Dictionary<int, bool>();
             var lean = new Dictionary<int, Vector2>(); int sideways = SurfaceFill.Pack(top.right);
             for (int v = 0; v < 4; v++)
             {
-                if (!RocketLayout && v == 1) continue;
+                if (!RocketLayout && v == 1 && !camoUnderside) continue;
                 for (int y = 1; y < ch[v]; y += 3) for (int x = 1; x < cw[v]; x += 3)
                 {
-                    int i = y * cw[v] + x, id = owner[v][i]; if (id == 0 || (!RocketLayout && SurfaceFill.Cosine(facet[v][i], downward) > .35f)) continue;
-                    var p = PixelWorld(v, x, y) - top.centre; if (!seen.Add(Vector3Int.RoundToInt(p / .15f))) continue;
-                    points.Add(new Vector3(Vector3.Dot(p, top.right), Vector3.Dot(p, top.normal), Vector3.Dot(p, top.up))); ids.Add(id);
-                    Vector2 sum; lean.TryGetValue(id, out sum); lean[id] = sum + new Vector2(Mathf.Abs(SurfaceFill.Cosine(facet[v][i], sideways)), 1);
+                    int i = y * cw[v] + x, id = owner[v][i]; if (id == 0 || (keepOff[v] != null && keepOff[v][i])) continue;
+                    bool under = !RocketLayout && SurfaceFill.Cosine(facet[v][i], downward) > .35f; if (under && !camoUnderside) continue;
+                    var p = PixelWorld(v, x, y) - top.centre + (under ? UndersideShift(top) : Vector3.zero); if (!seen.Add(Vector3Int.RoundToInt(p / .15f))) continue;
+                    points.Add(new Vector3(Vector3.Dot(p, top.right), Vector3.Dot(p, top.normal), Vector3.Dot(p, top.up))); ids.Add(id); below.Add(under);
+                    if (unfoldFins && !under)
+                    {
+                        Vector2 sum; lean.TryGetValue(id, out sum); lean[id] = sum + new Vector2(Mathf.Abs(SurfaceFill.Cosine(facet[v][i], sideways)), 1);
+                    }
                 }
             }
-            if (!RocketLayout) foreach (var part in lean) if (part.Value.x / part.Value.y > .6f && FlyingSurface(part.Key, wings)) fins.Add(part.Key);
-            var flat = new float[points.Count * 3];
+            if (unfoldFins && !RocketLayout) foreach (var part in lean) if (part.Value.x / part.Value.y > .6f && FlyingSurface(part.Key, wings)) fins.Add(part.Key);
+            int upper = 0; foreach (bool b in below) if (!b) upper++;
+            var flat = new float[upper * 3]; physicalTop = new float[flat.Length]; underFlat = new float[(points.Count - upper) * 3]; int a = 0, u = 0;
             for (int i = 0; i < points.Count; i++)
             {
                 float across = points[i].x, height = points[i].y;
                 if (fins.Contains(ids[i])) CamoPattern.Mix2.Unfold(ref across, ref height);
-                flat[i * 3] = across; flat[i * 3 + 1] = height; flat[i * 3 + 2] = points[i].z;
+                var into = below[i] ? underFlat : flat; int at = below[i] ? u++ : a++;
+                if (!below[i])
+                {
+                    physicalTop[at * 3] = points[i].x; physicalTop[at * 3 + 1] = points[i].y; physicalTop[at * 3 + 2] = points[i].z;
+                }
+                into[at * 3] = across; into[at * 3 + 1] = height; into[at * 3 + 2] = points[i].z;
             }
             return flat;
         }

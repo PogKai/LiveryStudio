@@ -138,12 +138,11 @@ namespace LiveryStudio
             var r = ModalFrame(width, height, "Livery explorer");
             float x = r.x + 16, y = r.y + 46;
             Widgets.Label(new Rect(x, y, 55, 28), "Search");
-            string query = ui.TextBox("liverySearch", new Rect(x + 56, y, width - 448, 28), explorerQuery, 100);
+            string query = ui.TextBox("liverySearch", new Rect(x + 56, y, width - 320, 28), explorerQuery, 100);
             if (query != explorerQuery) { explorerQuery = query; explorerScroll = Vector2.zero; }
-            if (ui.Button(new Rect(r.xMax - 370, y, 120, 28), "All hangars", on: allHangars)) { allHangars = !allHangars; explorerScroll = Vector2.zero; }
-            if (ui.Button(new Rect(r.xMax - 242, y, 106, 28), sortByName ? "Name A–Z" : "Newest first"))
+            if (ui.Button(new Rect(r.xMax - 242, y, 120, 28), "All hangars", "Show liveries from every hangar", on: allHangars)) { allHangars = !allHangars; explorerScroll = Vector2.zero; }
+            if (ui.Button(new Rect(r.xMax - 114, y, 98, 28), sortByName ? "Name A–Z" : "Newest first", "Change the sort order"))
             { sortByName = !sortByName; SortExplorer(); explorerScroll = Vector2.zero; }
-            if (ui.Button(new Rect(r.xMax - 128, y, 112, 28), "Import ZIP...")) OpenArchivePicker();
 
             string search = explorerQuery.Trim();
             var shown = liveries.FindAll(card => ExplorerShows(card, search));
@@ -170,7 +169,11 @@ namespace LiveryStudio
                 Widgets.Label(new Rect(tile.x + 6, tile.y + 104, tile.width - 12, 40), card.Name, Theme.Text, 12, true, TextAnchor.MiddleLeft, true);
                 Widgets.Dim(new Rect(tile.x + 6, tile.y + 145, tile.width - 12, 17), card.Building + "  " + card.Modified.ToString("d", CultureInfo.CurrentCulture));
                 ui.Hint(tile, card.Craft.Length == 0 ? card.Name : card.Name + " • " + card.Craft);
-                                if (ui.Clicked(tile)) explorerSelection = card;
+                                if (ui.Clicked(tile))
+                {
+                    if (explorerSelection == card && Event.current.clickCount > 1) { CloseExplorer(); if (fitFromExplorer) FitLivery(card.Path); else OpenLivery(card.Path); EndScroll(); return; }
+                    explorerSelection = card;
+                }
             }
             if (shown.Count == 0) Widgets.Dim(new Rect(6, 5, area.width - 22, 35), "No matching liveries.");
             EndScroll();
@@ -180,17 +183,20 @@ namespace LiveryStudio
             Widgets.Label(new Rect(x, r.yMax - 75, width - 32, 27), explorerNotice.Length > 0 ? explorerNotice :
                 chosen ? selection.Name + (selection.Craft.Length == 0 ? "" : " • " + selection.Craft) : "", Theme.Dim, 12);
             y = r.yMax - 42;
-            if (ui.Button(new Rect(x, y, 118, 30), "Export ZIP...", enabled: chosen)) OpenExport(selection.Path);
-            if (ui.Button(new Rect(r.xMax - 422, y, 148, 30), "Open and fit", enabled: chosen, colour: fitFromExplorer ? Theme.Accent : (Rgba?)null))
+            Widgets.Dim(new Rect(x, y, r.width - 470, 30), "Double-click a livery to open it");
+            if (ui.Button(new Rect(r.xMax - 422, y, 148, 30), "Open and fit", "Open it and fit it to this craft", enabled: chosen, colour: fitFromExplorer ? Theme.Accent : (Rgba?)null))
             { CloseExplorer(); FitLivery(selection.Path); }
-            if (ui.Button(new Rect(r.xMax - 266, y, 120, 30), "Open", enabled: chosen, colour: fitFromExplorer ? (Rgba?)null : Theme.Accent))
+            if (ui.Button(new Rect(r.xMax - 266, y, 120, 30), "Open", "Open it as it was made", enabled: chosen, colour: fitFromExplorer ? (Rgba?)null : Theme.Accent))
             { CloseExplorer(); OpenLivery(selection.Path); }
             if (ui.Button(new Rect(r.xMax - 138, y, 122, 30), "Close")) CloseExplorer();
         }
 
-        void OpenArchivePicker()
+        bool archiveOpens;
+        // open: the imported livery opens at once; otherwise it is added to the library and shown in the explorer.
+        void OpenArchivePicker(bool open)
         {
-            if (PickFromComputer("Choose a livery ZIP", "Livery ZIP|*.zip", file => InspectArchive(file))) return;
+            archiveOpens = open;
+            if (PickFromComputer(open ? "Open a livery ZIP" : "Import a livery ZIP", "Livery ZIP|*.zip", file => InspectArchive(file, open))) return;
             if (!filesForArchive && !filesForFont) { imageDir = browseDir; imagesInLibrary = inLibrary; }
             filesForArchive = true;
             filesForFont = filesForStamp = false;
@@ -200,25 +206,26 @@ namespace LiveryStudio
             BrowseImageFolder(Directory.Exists(ExportFolder) ? Path.GetFullPath(ExportFolder) : FirstFolder("Downloads", Environment.SpecialFolder.UserProfile), false);
         }
 
-        void InspectArchive(string file)
+        void InspectArchive(string file, bool open)
         {
             try
             {
                 var package = LiveryArchive.Inspect(file);
                 filesOpen = false;
-                string details = "Adds editable livery “" + package.Name + "” to your library. " +
+                string details = (open ? "Opens" : "Adds") + " editable livery “" + package.Name + "”" + (open ? " and keeps it in your library. " : " to your library. ") +
                     package.Files.Count + " files, " + Megabytes(package.Bytes) + " unpacked.";
+                string verb = open ? "Open" : "Import";
                 if (package.FontCount == 0)
-                    Ask("Import livery ZIP", details, new Choice("Import", () => InstallArchive(package, false), Theme.Accent), new Choice("Cancel", null));
+                    Ask(verb + " livery ZIP", details, new Choice(verb, () => InstallArchive(package, false, open), Theme.Accent), new Choice("Cancel", null));
                 else
-                    Ask("Import livery ZIP", details + " Includes " + package.FontCount + (package.FontCount == 1 ? " font file. Import it" : " font files. Import them") + " only if you have permission.",
-                        new Choice("Import livery", () => InstallArchive(package, false), Theme.Accent),
-                        new Choice("Include fonts", () => InstallArchive(package, true)), new Choice("Cancel", null));
+                    Ask(verb + " livery ZIP", details + " Includes " + package.FontCount + (package.FontCount == 1 ? " font file. Import it" : " font files. Import them") + " only if you have permission.",
+                        new Choice(verb + " livery", () => InstallArchive(package, false, open), Theme.Accent),
+                        new Choice("Include fonts", () => InstallArchive(package, true, open)), new Choice("Cancel", null));
             }
             catch (Exception e) { fileError = "Could not import ZIP: " + e.Message; }
         }
 
-        void InstallArchive(LiveryArchive.Package package, bool withFonts)
+        void InstallArchive(LiveryArchive.Package package, bool withFonts, bool open)
         {
             try
             {
@@ -226,12 +233,16 @@ namespace LiveryStudio
                 string name = painter.FreeName(package.Name);
                 LiveryArchive.Install(package, LiveryPainter.DirectoryPath, name);
                 int skipped = withFonts ? InstallArchiveFonts(package) : package.FontCount;
+                string path = Path.Combine(LiveryPainter.DirectoryPath, name + ".cfg");
+                string fonts = skipped > 0 ? " " + skipped + (skipped == 1 ? " bundled font skipped." : " bundled fonts skipped.") : "";
+                if (open) { status = "Imported “" + name + "”." + fonts; CloseExplorer(); OpenLivery(path); return; }
+                if (!explorerOpen) OpenExplorer();
                 explorerQuery = "";
                 allHangars = true;
-                RefreshExplorer(Path.Combine(LiveryPainter.DirectoryPath, name + ".cfg"));
-                explorerNotice = "Imported “" + name + "”." + (skipped > 0 ? " " + skipped + (skipped == 1 ? " bundled font skipped." : " bundled fonts skipped.") : "");
+                RefreshExplorer(path);
+                explorerNotice = "Imported “" + name + "”." + fonts;
             }
-            catch (Exception e) { explorerNotice = "Import failed: " + e.Message; }
+            catch (Exception e) { if (explorerOpen) explorerNotice = "Import failed: " + e.Message; else Warn("Import failed: " + e.Message); }
         }
 
         int InstallArchiveFonts(LiveryArchive.Package package)
@@ -259,6 +270,18 @@ namespace LiveryStudio
             if (installed > 0) ForgetFonts();
             return skipped;
         }
+
+        // The ZIP holds the saved livery, so unsaved work is saved first.
+        void ExportCurrentLivery()
+        {
+            menu = null;
+            string Saved() { return Path.Combine(LiveryPainter.DirectoryPath, LiveryPainter.Instance.SafeTitle + ".cfg"); }
+            if (!unsaved && File.Exists(Saved())) { OpenExport(Saved()); return; }
+            Ask("Save before exporting?", "The ZIP holds the saved livery, so “" + LiveryPainter.Instance.SafeTitle + "” is saved first.",
+                new Choice("Save and export", () => WithSameFileCheck(() => BusyJob.Run("Saving the livery", Then(SaveSteps(), () => OpenExport(Saved())), message => status = "Save failed: " + message)), Theme.Accent),
+                new Choice("Cancel", null));
+        }
+        static IEnumerable<WorkStep> Then(IEnumerable<WorkStep> steps, Action after) { foreach (var step in steps) yield return step; after(); }
 
         void OpenExport(string path)
         {
@@ -303,7 +326,7 @@ namespace LiveryStudio
             float x = r.x + 16, y = r.y + 44;
             string name = Path.GetFileNameWithoutExtension(exportPath);
             Widgets.Label(new Rect(x, y, r.width - 32, 27), name, Theme.Text, 14, true);
-            string message = exportResult != null ? "Saved " + Path.GetFileName(exportResult) + " in PluginData/Exports."
+            string message = exportResult != null ? "Saved " + Path.GetFileName(exportResult) + " in " + Path.GetDirectoryName(exportResult) + "."
                 : exportError ?? ("Editable livery ZIP • " + Megabytes(exportZip.Length));
             Widgets.Label(new Rect(x, y + 30, r.width - 32, 45), message, Theme.Text, 13, false, TextAnchor.MiddleLeft, true);
             if (exportResult == null && exportHasFonts)
@@ -314,20 +337,30 @@ namespace LiveryStudio
             }
             if (exportResult == null)
             {
-                if (ui.Button(new Rect(x, r.yMax - 43, 124, 30), "Export", enabled: exportZip != null, colour: Theme.Accent)) SaveArchive();
+                if (ui.Button(new Rect(x, r.yMax - 43, 124, 30), "Save ZIP...", NativeFileDialog.Available ? "Choose where to save it" : "Saves it in PluginData/Exports", enabled: exportZip != null, colour: Theme.Accent)) SaveArchive();
             }
             else if (ui.Button(new Rect(x, r.yMax - 43, 124, 30), "Open folder"))
             {
-                try { OpenLocalFolder(ExportFolder); }
+                try { OpenLocalFolder(Path.GetDirectoryName(exportResult)); }
                 catch (Exception e) { explorerNotice = "Cannot open export folder: " + e.Message; CloseExport(); }
             }
             if (ui.Button(new Rect(r.xMax - 144, r.yMax - 43, 128, 30), exportResult == null ? "Cancel" : "Done")) CloseExport();
         }
 
+        string exportFolderChosen;
         void SaveArchive()
         {
             try
             {
+                string start = exportFolderChosen != null && Directory.Exists(exportFolderChosen) ? exportFolderChosen : FirstFolder("Downloads", Environment.SpecialFolder.UserProfile);
+                if (NativeFileDialog.Save("Export livery ZIP", "Livery ZIP|*.zip", start, Path.GetFileNameWithoutExtension(exportPath) + ".zip", out string chosen))
+                {
+                    if (chosen == null) return;
+                    if (!chosen.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) chosen += ".zip";
+                    File.WriteAllBytes(chosen, exportZip); // the system dialog already asked before replacing a file
+                    exportFolderChosen = Path.GetDirectoryName(chosen); exportResult = chosen;
+                    return;
+                }
                 string folder = Path.GetFullPath(ExportFolder);
                 Directory.CreateDirectory(folder);
                 if (LinkedFolder(folder)) throw new IOException("The Exports folder is linked.");

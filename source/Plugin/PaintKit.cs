@@ -30,7 +30,7 @@ namespace LiveryStudio
             if (parts.Length >= 3) { float.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out r); float.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out g); float.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out b); }
             return new Color(r, g, b, 1);
         }
-        // Triangles of known meshes that are canopy glass, intake shock cones or frames; the 3D painter and the projection trim both skip them.
+        // Triangles of known meshes that are canopy glass, intake shock cones or frames: paint applied before PaintGlassRule skips them, and they mark canopy parts for the frame recolour.
         public static bool IsGlassTriangle(string meshName, Mesh mesh, string partName, Vector3[] vertices, Vector2[] uvs, int[] tris, int i)
         {
             Vector3 c = (vertices[tris[i]] + vertices[tris[i + 1]] + vertices[tris[i + 2]]) / 3;
@@ -39,6 +39,13 @@ namespace LiveryStudio
             if (meshName == "body" && mesh.vertexCount == 854 && partName == "fightercockpit") return (t.y < .76f && (t.x > .70f || (t.x > .61f && t.y > .25f))) || (t.x < .105f && t.y > .27f && t.y < .74f);
             if (meshName == "ConeIntake" && mesh.vertexCount == 529) return c.z < -.55f;
             if (meshName == "body" && mesh.vertexCount == 442 && partName == "Type-57-Cockpit") { int v = tris[i]; return v <= 30 || (v >= 86 && v <= 123) || (v >= 179 && v <= 317); }
+            // Stock Mk1 cockpit: the front window, top porthole, side window and the two angled windows are texture islands.
+            if (meshName == "Cockpit" && mesh.vertexCount == 688 && partName == "Mark1Cockpit")
+                return (t.x > .15f && t.x < .49f && t.y > .39f && t.y < .72f) || (t.x > .65f && t.x < .76f && t.y > .80f && t.y < .96f) ||
+                    (t.x > .835f && t.x < .97f && t.y > .56f && t.y < .73f) || (t.x > .76f && t.x < .88f && t.y > .16f && t.y < .42f) ||
+                    (t.x > .83f && t.x < .975f && t.y > .27f && t.y < .5f) || (t.x > .945f && t.y > .06f && t.y < .14f);
+            // Stock Mk1 Inline cockpit: canopy glass and frame are one texture island.
+            if (meshName == "Cockpit" && mesh.vertexCount == 559 && partName == "Mark2Cockpit") return Mathf.Pow(Mathf.Abs(t.x - .32f) / .158f, 3.5f) + Mathf.Pow(Mathf.Abs(t.y - .564f) / .147f, 3.5f) < 1;
             // NMB J10C: the sensor dome's lens.
             if (meshName == "ball" && mesh.vertexCount == 74 && partName == "J10C") return true;
             if (meshName == "IRST" && mesh.vertexCount == 186 && partName == "J10C") return t.x > .455f && t.x < .575f && t.y > .58f && t.y < .8f;
@@ -60,6 +67,22 @@ namespace LiveryStudio
             for (int t = 0; t < n; t++) if (IsGlassTriangle(meshName, mesh, partName, vertices, uvs, tris, t * 3)) { glass[t] = true; any = true; glassCentres.Add((vertices[tris[t * 3]] + vertices[tris[t * 3 + 1]] + vertices[tris[t * 3 + 2]]) / 3); }
             if (!any) { maskCache[key] = null; return null; }
             maskCache[key] = glass; return glass;
+        }
+
+        // Window panes and frames of modded cockpits whose glass is in the texture, as triangle tables (see docs/design-notes.md); stock cockpits use CanopyGlass.
+        // exact: the triangles stop at the glass edge, so no skin needs trimming.
+        static readonly (string part, string mesh, int vertices, bool exact, string bits)[] WindowTriangles =
+        {
+            ("type-20Cockpit", "body", 1229, true, "Y2CgGvjxHxPUM9AEELQKAA.."),
+        };
+
+        // The canopy triangles the studio masks by default on cockpits without a stock texture mask.
+        public static bool[] AutoCanopyMask(Mesh mesh, string meshName, string partName, float worldScale, out bool exact)
+        {
+            exact = false; if (mesh == null || !mesh.isReadable) return null;
+            foreach (var known in WindowTriangles)
+                if (known.part == partName && known.mesh == meshName && known.vertices == mesh.vertexCount) { exact = known.exact; return KeepOffData.Read(known.bits, mesh.triangles.Length / 3); }
+            return CanopyMask(mesh, meshName, partName, worldScale);
         }
 
         // Per-triangle island label (the lowest triangle index of its connected piece, vertices welded by position). A hide key "part/mesh#N" hides island N only.
@@ -112,6 +135,10 @@ namespace LiveryStudio
         static bool IsHidden(string hide, Part part, string meshName) { string key = MeshKey(part, meshName); foreach (var h in hide.Split(';')) if (h == key) return true; return false; }
 
         internal const string StudioSurfaceRule = "@studio-surface";
+        // Paint applied since cockpits stopped being masked automatically; older paint keeps the built-in glass masks.
+        internal const string PaintGlassRule = "@paint-glass";
+        // Cockpit glass meshes follow the hide rules (the studio masks them by default) instead of always being skipped.
+        internal const string GlassRulesRule = "@glass-rules";
 
 
         // Same trim as TrimTarget on a plain mesh: returns a trimmed copy (or an empty one for hidden meshes), or null when the mesh needs no trimming.
@@ -122,8 +149,10 @@ namespace LiveryStudio
             var hideRule = string.IsNullOrEmpty(hide) ? null : HideRule(hide.Split(';'), MeshKey(targetTf.GetComponentInParent<Part>(), targetTf.name), InstanceKey(targetTf.GetComponentInParent<Part>(), targetTf.name, savedParentPid), mesh);
             if (!string.IsNullOrEmpty(hide) && IsHidden(hide, targetTf.GetComponentInParent<Part>(), targetTf.name)) { var none = UnityEngine.Object.Instantiate(mesh); none.SetTriangles(new int[0], 0); return none; }
             bool studioSurface = hide != null && Array.IndexOf(hide.Split(';'), StudioSurfaceRule) >= 0;
+            bool paintGlass = hide != null && Array.IndexOf(hide.Split(';'), PaintGlassRule) >= 0;
             var renderer = targetTf.GetComponent<Renderer>();
-            if (studioSurface && renderer != null && Paint3D.GlassRenderer(renderer))
+            bool glassRules = hide != null && Array.IndexOf(hide.Split(';'), GlassRulesRule) >= 0;
+            if (studioSurface && renderer != null && Paint3D.GlassRenderer(renderer) && !(glassRules && Paint3D.CanopyRenderer(targetTf.GetComponentInParent<Part>(), renderer)))
             {
                 var none = UnityEngine.Object.Instantiate(mesh);
                 none.SetTriangles(Array.Empty<int>(), 0);
@@ -134,8 +163,9 @@ namespace LiveryStudio
             if (name == "F104" && mesh.vertexCount == 1140) drop = (p, uv) => (uv.y < .26f && uv.x < .76f) || (uv.x > .5f && uv.x < .76f && uv.y < .42f);
             else if (name == "body" && mesh.vertexCount == 854 && targetTf.GetComponentInParent<Part>()?.partInfo?.name == "fightercockpit") drop = (p, uv) => (uv.y < .76f && (uv.x > .70f || (uv.x > .61f && uv.y > .25f))) || (uv.x < .105f && uv.y > .27f && uv.y < .74f);
             else if (name == "ConeIntake" && mesh.vertexCount == 529) drop = (p, uv) => p.z < -.55f;
+            if (paintGlass) drop = null;
             int view = Array.IndexOf(LiveryPainter.ViewNames, liveryLayer);
-            bool su57 = name == "body" && mesh.vertexCount == 442 && targetTf.GetComponentInParent<Part>()?.partInfo?.name == "Type-57-Cockpit";
+            bool su57 = !paintGlass && name == "body" && mesh.vertexCount == 442 && targetTf.GetComponentInParent<Part>()?.partInfo?.name == "Type-57-Cockpit";
             if (drop == null && view < 0 && !su57 && hideRule == null) return null;
             var owner = targetTf.GetComponentInParent<Part>(); string ownerName = owner == null || owner.partInfo == null ? "" : owner.partInfo.name;
             bool curvedCap = !liveryFullSkin && (ownerName.StartsWith("proceduralTank") || ownerName == "MPR.Cockpit.F104");
@@ -148,7 +178,7 @@ namespace LiveryStudio
             var normalMatrix = targetTf.localToWorldMatrix.inverse.transpose;
             var vertices = mesh.vertices; var uvs = mesh.uv; var normals = mesh.normals; var tris = mesh.triangles; var keep = new List<int>(tris.Length);
             var misread = new HashSet<int>();
-            var ls = targetTf.lossyScale; var canopyMask = CanopyMask(mesh, name, ownerName, (ls.x + ls.y + ls.z) / 3f);
+            var ls = targetTf.lossyScale; var canopyMask = paintGlass ? null : CanopyMask(mesh, name, ownerName, (ls.x + ls.y + ls.z) / 3f);
             for (int i = 0; i < tris.Length; i += 3)
             {
                 Vector3 c = (vertices[tris[i]] + vertices[tris[i + 1]] + vertices[tris[i + 2]]) / 3; Vector2 t = (uvs[tris[i]] + uvs[tris[i + 1]] + uvs[tris[i + 2]]) / 3;

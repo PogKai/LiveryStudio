@@ -21,7 +21,7 @@ namespace LiveryStudio
             if (lost + slid > 0) status = (lost + slid) + (lost + slid == 1 ? " marking needs" : " markings need") + " checking. See Adjust fit.";
             Debug.Log("[Studio] fitted markings seated: " + (paintObjects.Count - lost) + ", moved to reach the craft: " + slid + ", without a surface: " + lost);
             foreach (var flag in fitFlags) Debug.Log("[Studio] fit check: " + paintObjects.Find(o => o.id == flag.Key).name + " " + flag.Value);
-            OpenFitPanel();
+            if (paintObjects.Count > 0) OpenFitPanel();
         }
 
         // Puts a marking on the surface under its spot; "moved" is how far it had to slide to find one.

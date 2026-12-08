@@ -5,7 +5,7 @@ using System.Globalization;
 namespace LiveryStudio
 {
     // Disruptive camouflage: wavy diagonal bands worked out in craft space, so they run unbroken over every part.
-    public static class CamoPattern
+    public static partial class CamoPattern
     {
         public const float Coverage = .48f;
 
@@ -77,39 +77,49 @@ namespace LiveryStudio
         }
 
         // Picks one of several colours per point: 0 is the base, higher indices are laid over it.
-        public sealed class Mix2
+        public sealed partial class Mix2
         {
             static readonly float[][] Shares = { new[] { .6f, .4f }, new[] { .45f, .33f, .22f }, new[] { .4f, .3f, .18f, .12f } };
             readonly Style style; readonly float scale, size; readonly int seed, colours; readonly float[] share, cut;
 
-            public Mix2(Style style, int colours, float size, int seed, float density = 1)
+            public Mix2(Style style, int colours, float size, int seed, float density = 1, bool arctic = false, bool woodland = false)
             {
-                this.style = style; this.colours = Math.Max(2, Math.Min(4, colours)); this.seed = seed;
+                this.style = style; this.colours = style == Style.Patches && UseFlow ? 2 : Math.Max(2, Math.Min(4, colours)); this.seed = seed;
                 this.size = size; share = (float[])(style == Style.Aggressor && this.colours == 3 ? new[] { .38f, .34f, .28f } : Shares[this.colours - 2]).Clone(); scale = 1 / Math.Max(.1f, size);
+                if (style == Style.Patches && UseFlow) share = new[] { .55f, .45f };
+                if (arctic && style == Style.Patches && this.colours == 3) share = new[] { .45f, .30f, .25f };
                 cut = new float[this.colours];
                 // Density: more of the surface under the other colours.
                 density = Math.Max(.5f, Math.Min(2, density));
-                if (style == Style.Digital) share = this.colours == 2 ? new[] { .52f, .48f } : this.colours == 3 ? new[] { .42f, .34f, .24f } : new[] { .38f, .28f, .2f, .14f };
+                if (style == Style.Digital) share = this.colours == 2 ? new[] { .52f, .48f } : this.colours == 3 ? new[] { .42f, .34f, .24f } : woodland ? new[] { .47f, .30f, .18f, .05f } : new[] { .38f, .28f, .2f, .14f };
                 float laid = 1 - share[0], wanted = Math.Min(.92f, laid * density);
                 for (int k = 1; k < this.colours; k++) share[k] *= wanted / laid;
                 share[0] = 1 - wanted;
                 if (style == Style.Splinter) return;
                 if (style == Style.Aggressor) { Calibrate(); return; }
                 if (style == Style.Digital) { Gather(); return; }
-                var samples = new float[4000]; var random = new Random(seed); float left = 1, span = 40 / scale;
+                // Each cut is fitted on the samples the colours above it have not taken, so the visible shares come out right.
+                const int Count = 4000; var random = new Random(seed); float span = 40 / scale;
+                var xs = new float[Count * 3]; var field = new float[this.colours][];
+                for (int i = 0; i < Count * 3; i++) xs[i] = (float)random.NextDouble() * span * scale;
+                for (int k = 1; k < this.colours; k++) { field[k] = new float[Count]; for (int i = 0; i < Count; i++) field[k][i] = Field(k, xs[i * 3], xs[i * 3 + 1], xs[i * 3 + 2]); }
+                var taken = new bool[Count];
                 for (int k = this.colours - 1; k > 0; k--)
                 {
-                    for (int i = 0; i < samples.Length; i++) samples[i] = Field(k, (float)random.NextDouble() * span * scale, (float)random.NextDouble() * span * scale, (float)random.NextDouble() * span * scale);
-                    Array.Sort(samples);
-                    cut[k] = samples[(int)((samples.Length - 1) * Math.Max(0, 1 - share[k] / left))]; left -= share[k];
+                    var open = new List<float>(); for (int i = 0; i < Count; i++) if (!taken[i]) open.Add(field[k][i]);
+                    open.Sort(); int want = Math.Min(open.Count, (int)(share[k] * Count + .5f));
+                    cut[k] = want <= 0 ? float.MaxValue : open[open.Count - want];
+                    for (int i = 0; i < Count; i++) if (!taken[i] && field[k][i] >= cut[k]) taken[i] = true;
                 }
             }
 
-            public int At(float across, float height, float along)
+            public int At(float across, float height, float along, bool downstairs = false)
             {
                 if (style == Style.Splinter) return Top(across, height, along);
                 if (style == Style.Aggressor) return Compete(across * scale, height * scale, along * scale);
                 if (style == Style.Digital) return Pixel(across, height, along);
+                var patches = downstairs ? lowerPatches ?? upperPatches : upperPatches;
+                if (patches != null) return patches.At(downstairs ? across - UnderShift : across, height, along);
                 for (int k = colours - 1; k > 0; k--) if (Field(k, across * scale, height * scale, along * scale) > cut[k]) return k;
                 return 0;
             }
@@ -125,13 +135,18 @@ namespace LiveryStudio
                 y = v + (Noise(a, b, c, seed + 23) - .5f) * WarpAmount;
                 z = w + (Noise(a, b, c, seed + 37) - .5f) * WarpAmount;
             }
+            // One colour's field: broad regions plus a finer scale so blobs differ in size.
+            float Colour(int k, float x, float y, float z)
+            {
+                return Noise(x, y, z, seed + 101 * (k + 1)) + (Noise(x * 2.6f, y * 2.6f, z * 2.6f, seed + 53 * (k + 1)) - .5f) * .34f;
+            }
             int Compete(float x, float y, float z)
             {
                 Warp(ref x, ref y, ref z);
                 int best = 0; float top = float.MinValue;
                 for (int k = 0; k < colours; k++)
                 {
-                    float score = Noise(x, y, z, seed + 101 * (k + 1)) + bias[k];
+                    float score = Colour(k, x, y, z) + bias[k];
                     if (score > top) { top = score; best = k; }
                 }
                 return best;
@@ -145,7 +160,7 @@ namespace LiveryStudio
                 {
                     float x = (float)random.NextDouble() * 128, y = (float)random.NextDouble() * 128, z = (float)random.NextDouble() * 128;
                     Warp(ref x, ref y, ref z);
-                    for (int k = 0; k < colours; k++) field[k, i] = Noise(x, y, z, seed + 101 * (k + 1));
+                    for (int k = 0; k < colours; k++) field[k, i] = Colour(k, x, y, z);
                 }
                 for (int pass = 0; pass < 10; pass++)
                     for (int k = 0; k < colours; k++)
@@ -162,7 +177,7 @@ namespace LiveryStudio
             }
 
             // Digital: squares gathered into clusters on a bare base.
-            const float Square = .11f, Cluster = .95f, Ragged = .5f, Mid = .5f, Loose = .2f, Inner = .55f, Core = .45f, Lengthwise = 1.3f;
+            const float Square = .11f, Cluster = .6f, Ragged = .6f, Mid = .35f, Loose = .26f, Inner = .55f, Core = .45f, Lengthwise = 1.3f;
             float covered; float[] lean;
             static int Cell(float v, float size) { return (int)Math.Floor(v / size); }
             // How strongly a square belongs to a cluster: broad shape, stepped edge, a little chance.
@@ -175,7 +190,8 @@ namespace LiveryStudio
                 return Noise(bx / wide, by / wide, bz / (wide * Lengthwise), seed + 3)
                     + (Noise(cx / mid, cy / mid, cz / mid, seed + 5) - .5f) * Ragged
                     + (Hash(i, j, k, seed + 7) - .5f) * Loose
-                    + (Hash(Cell(x, square * 2), Cell(y, square * 2), Cell(z, square * 2), seed + 9) - .5f) * Loose;
+                    + (Hash(Cell(x, square * 2), Cell(y, square * 2), Cell(z, square * 2), seed + 9) - .5f) * Loose
+                    + (Hash(Cell(x, square * 5), Cell(y, square * 5), Cell(z, square * 5), seed + 13) - .5f) * Loose * 1.4f;
             }
             float Tone(int k, float x, float y, float z, float square)
             {
@@ -234,7 +250,7 @@ namespace LiveryStudio
                 return Noise(wx, y, wz, s) + (Noise(wx * 2.6f, y * 2.6f, wz * 2.6f, s + 3) - .5f) * .34f;
             }
 
-            // Splinter:. Points are (across, height, along) in metres.
+            // Splinter coordinates are across, height and along in metres.
             readonly List<CamoShape> stencils = new List<CamoShape>();
             public List<CamoShape> Shapes { get { return stencils; } }
             public void Use(List<CamoShape> shapes) { stencils.Clear(); stencils.AddRange(shapes); }
@@ -248,114 +264,8 @@ namespace LiveryStudio
             // A fin lays the pattern out in its own plane.
             public static void Unfold(ref float across, ref float height) { across += across < 0 ? -height : height; height = 0; }
 
-            // Places stencils on the craft's surface points until each colour has its share. Call before At for splinter.
-            public void Fit(float[] points)
-            {
-                stencils.Clear(); int n = points.Length / 3; if (n == 0) return;
-                float low = float.MaxValue, high = float.MinValue;
-                for (int i = 0; i < n; i++) { low = Math.Min(low, points[i * 3 + 2]); high = Math.Max(high, points[i * 3 + 2]); }
-                float longest = Math.Max(.5f, (high - low) * .32f * (size > 0 ? size : 1)); // size is a multiplier here
-                var random = new Random(seed); var owner = new int[n]; var colour = new int[n]; var count = new int[colours]; count[0] = n;
-                var area = new List<int>(); var visible = new List<int>(); var inside = new int[n]; var best = new int[n];
-                for (int i = 0; i < n; i++) owner[i] = -1;
-                while (count[0] > share[0] * n && stencils.Count < 90)
-                {
-                    int c = 1; float short_ = float.MinValue;
-                    for (int k = 1; k < colours; k++) { float lack = (share[k] - count[k] / (float)n) / share[k]; if (lack > short_) { short_ = lack; c = k; } }
-                    var bare = new List<int>(); var painted = new List<int>();
-                    for (int i = 0; i < n; i++) (owner[i] < 0 ? bare : painted).Add(i);
-                    CamoShape pick = null; int picked = 0; double score = double.MinValue;
-                    for (int tryAt = 0; tryAt < 120; tryAt++)
-                    {
-                        // The accent mostly lies across a stencil already there; the others mostly open new ground.
-                        bool across = painted.Count > 0 && random.NextDouble() < (colours > 2 && c == colours - 1 ? .8 : .35);
-                        var from = across ? painted : bare; int at = from[random.Next(from.Count)] * 3;
-                        float px = points[at] + (float)Gauss(random) * longest * .3f, py = points[at + 1] + (float)Gauss(random) * longest * .09f, pz = points[at + 2] + (float)Gauss(random) * longest * .3f;
-                        float nearest = float.MaxValue, same = 2 * longest;
-                        foreach (var s in stencils)
-                        {
-                            float d = (float)Math.Sqrt((s.X - px) * (s.X - px) + (s.Y - py) * (s.Y - py) + (s.Z - pz) * (s.Z - pz));
-                            nearest = Math.Min(nearest, d); if (s.Colour == c) same = Math.Min(same, d);
-                        }
-                        if (nearest < .35f * longest) continue;
-                        var stencil = Make(random, px, py, pz, longest * (colours > 2 && c == colours - 1 ? .85f : 1)); stencil.Colour = c;
-                        var under = new int[stencils.Count]; int hits = 0, fresh = 0, over = 0, own = 0;
-                        for (int i = 0; i < n; i++)
-                        {
-                            if (!stencil.Contains(points[i * 3], points[i * 3 + 1], points[i * 3 + 2])) continue;
-                            inside[hits++] = i; if (colour[i] == 0) fresh++; if (colour[i] == c) own++;
-                            if (owner[i] >= 0) { under[owner[i]]++; over++; }
-                        }
-                        if (hits < Math.Max(20, n / 375)) continue;
-                        double overlap = over / (double)hits, hidden = 0; int scraps = 0;
-                        for (int k = 0; k < under.Length; k++)
-                        {
-                            hidden = Math.Max(hidden, under[k] / (double)area[k]);
-                            if (under[k] > 0 && visible[k] - under[k] > 0 && visible[k] - under[k] < area[k] * .18) scraps++;
-                        }
-                        double value = 1.2 * Math.Min(2, same / longest) + fresh / (double)hits + 1.5 * Math.Min(overlap, .3) - 3 * Math.Max(0, overlap - .5)
-                            - 3 * Math.Max(0, hidden - .55) - 1.5 * own / hits - 12 * Math.Max(0, (count[c] + hits - own) / (double)n - share[c] - .03) - scraps;
-                        if (value > score) { score = value; pick = stencil; picked = hits; Array.Copy(inside, best, hits); }
-                    }
-                    if (pick == null) break;
-                    for (int k = 0; k < picked; k++)
-                    {
-                        int i = best[k]; count[colour[i]]--; count[pick.Colour]++; colour[i] = pick.Colour;
-                        if (owner[i] >= 0) visible[owner[i]]--; owner[i] = stencils.Count;
-                    }
-                    stencils.Add(pick); area.Add(picked); visible.Add(picked);
-                }
-            }
-
-            static double Gauss(Random r) { return Math.Sqrt(-2 * Math.Log(1 - r.NextDouble())) * Math.Cos(2 * Math.PI * r.NextDouble()); }
-            static double Between(Random r, double a, double b) { return a + (b - a) * r.NextDouble(); }
-
-            // A long triangle, slant-ended quad or pointed pentagon with upright sides, so edges stay straight from above.
-            static CamoShape Make(Random r, float cx, float cy, float cz, float longest)
-            {
-                double[] u, w;
-                for (int tries = 0; ; tries++)
-                {
-                    double L = longest * Between(r, .7, 1.35), wide = L / Between(r, 1.8, 3.4), kind = r.NextDouble();
-                    if (kind < .3)
-                    {
-                        u = new[] { -wide * .6, wide * .6, Between(r, -.6, .6) * wide };
-                        w = new[] { -L / 2, -L / 2 + Between(r, -.25, .25) * L, L / 2 };
-                    }
-                    else
-                    {
-                        double w0 = wide * Between(r, .5, 1.2), w1 = wide * Between(r, .5, 1.2), s0 = Between(r, -.28, .28) * L, s1 = Between(r, -.28, .28) * L;
-                        u = new[] { -w0 / 2, w0 / 2, w1 / 2, -w1 / 2 };
-                        w = new[] { -L / 2 - s0 / 2, -L / 2 + s0 / 2, L / 2 + s1 / 2, L / 2 - s1 / 2 };
-                        if (kind > .75)
-                        {
-                            u = new[] { u[0], u[1], u[2], Between(r, -.2, .2) * wide, u[3] };
-                            w = new[] { w[0], w[1], w[2], L / 2 + Between(r, .18, .35) * L, w[3] };
-                        }
-                    }
-                    if (Sharp(u, w, longest * .08) || tries > 200) break;
-                }
-                // Long axis mostly on swept diagonals, sometimes nearly across.
-                double a = (r.NextDouble() < .72 ? Between(r, 25, 65) : Between(r, 70, 90)) * (r.NextDouble() < .5 ? -1 : 1) * Math.PI / 180;
-                double cos = Math.Cos(a), sin = Math.Sin(a); var outline = new float[u.Length * 2];
-                for (int i = 0; i < u.Length; i++) { outline[i * 2] = (float)(u[i] * cos - w[i] * sin); outline[i * 2 + 1] = (float)(u[i] * sin + w[i] * cos); }
-                return new CamoShape(cx, cy, cz, longest * (float)Between(r, .35, .6), longest * (float)Between(r, .35, .6), outline);
-            }
-
-            // Convex, corners of 18 to 162 degrees and no stubby edge.
-            static bool Sharp(double[] u, double[] w, double shortest)
-            {
-                int m = u.Length;
-                for (int i = 0; i < m; i++)
-                {
-                    double ax = u[(i + 1) % m] - u[i], ay = w[(i + 1) % m] - w[i], bx = u[(i + 2) % m] - u[(i + 1) % m], by = w[(i + 2) % m] - w[(i + 1) % m];
-                    double la = Math.Sqrt(ax * ax + ay * ay), lb = Math.Sqrt(bx * bx + by * by);
-                    if (la < shortest || ax * by - ay * bx <= 0) return false;
-                    double corner = 180 - Math.Acos(Math.Max(-1, Math.Min(1, (ax * bx + ay * by) / (la * lb)))) * 180 / Math.PI;
-                    if (corner < 18 || corner > 162) return false;
-                }
-                return true;
-            }
+            // Offset that keeps the underside's shapes apart from the upper surface's.
+            public const float UnderShift = 40;
 
             int Top(float x, float y, float z) { int i = ShapeAt(x, y, z); return i < 0 ? 0 : Math.Min(stencils[i].Colour, colours - 1); }
         }

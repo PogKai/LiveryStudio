@@ -10,11 +10,42 @@ namespace LiveryStudio
         // Paint strength 0..1 at (dx, dy) pixels from the centre of a dab with radius r.
         public static float Coverage(BrushTip tip, float dx, float dy, float r, float hardness)
         {
-            float d = (tip == BrushTip.Square ? Math.Max(Math.Abs(dx), Math.Abs(dy)) : (float)Math.Sqrt(dx * dx + dy * dy)) / r;
-            if (d > 1) return 0;
-            if (tip == BrushTip.Soft) { float t = 1 - d; return t * t * (3 - 2 * t); }
-            float hard = Math.Max(0, Math.Min(Math.Min(hardness, 1f - 1.25f / r), 1f)); // keeps about 1 px of edge smoothing
-            return d <= hard ? 1 : Math.Max(0, 1 - (d - hard) / Math.Max(.001f, 1 - hard));
+            return new CoverageProfile(tip, r, hardness).At(dx, dy);
+        }
+
+        internal readonly struct CoverageProfile
+        {
+            readonly BrushTip tip;
+            readonly float radius, coreSquared, edgeSquared, hard, feather;
+
+            public CoverageProfile(BrushTip tip, float radius, float hardness)
+            {
+                this.tip = tip;
+                this.radius = radius;
+                edgeSquared = radius * radius;
+                hard = Math.Max(0, Math.Min(Math.Min(hardness, 1f - 1.25f / radius), 1f));
+                feather = Math.Max(.001f, 1 - hard);
+                float core = radius * hard;
+                coreSquared = core * core;
+            }
+
+            public float At(float dx, float dy) => tip == BrushTip.Square
+                ? AtDistance(Math.Max(Math.Abs(dx), Math.Abs(dy))) : AtSquaredDistance(dx * dx + dy * dy);
+
+            public float AtSquaredDistance(float squared)
+            {
+                if (squared > edgeSquared) return 0;
+                if (tip == BrushTip.Round && squared <= coreSquared) return 1;
+                return AtDistance((float)Math.Sqrt(squared));
+            }
+
+            float AtDistance(float distance)
+            {
+                float d = distance / radius;
+                if (d > 1) return 0;
+                if (tip == BrushTip.Soft) { float t = 1 - d; return t * t * (3 - 2 * t); }
+                return d <= hard ? 1 : Math.Max(0, 1 - (d - hard) / feather);
+            }
         }
 
         // Screen distance between dabs that leaves no gaps, for a dab of this diameter on screen.

@@ -6,7 +6,7 @@ namespace LiveryStudio
     // The keep-off mask: places no paint or picture shows, on screen or on Apply. What lies under it is kept.
     public sealed partial class Paint3D
     {
-        enum MaskMode { Wand, Magic, Brush, Erase, Piece, Mesh }
+        enum MaskMode { Wand, Magic, Brush, Erase, Polygon, Piece, Mesh }
         MaskMode lastAreaMask = MaskMode.Wand, lastSurfaceMask = MaskMode.Piece;
         float magicRange = 60; // how far from the starting colour the magic brush still takes
         Color32 magicColour; bool magicReady;
@@ -14,6 +14,7 @@ namespace LiveryStudio
         bool maskAlwaysShown, maskWasShown;
         readonly bool[][] keepOff = new bool[4][];
         Step lastWand;
+        bool glassMaskDone; // the automatic canopy mask was added once for this livery
         static readonly bool[] NoMask = new bool[0]; // in an undo step: the view had no mask
 
         bool HasMask { get { for (int v = 0; v < 4; v++) if (keepOff[v] != null && System.Array.IndexOf(keepOff[v], true) >= 0) return true; return false; } }
@@ -36,12 +37,14 @@ namespace LiveryStudio
 
         bool[] MaskToChange(int v)
         {
+            maskSerial++;
             if (stroke != null && !stroke.keep.ContainsKey(v)) stroke.keep[v] = keepOff[v] == null ? NoMask : (bool[])keepOff[v].Clone();
             return keepOff[v] ?? (keepOff[v] = new bool[cw[v] * ch[v]]);
         }
 
         Step SwapMask(Step step, Step inverse)
         {
+            if (step.keep.Count > 0) maskSerial++;
             foreach (var kv in step.keep)
             {
                 int v = kv.Key;
@@ -259,6 +262,7 @@ namespace LiveryStudio
         void SaveMask(ConfigNode parent)
         {
             if (separateStacked) parent.AddValue("separateStacked", true);
+            parent.AddValue("glassMasked", glassMaskDone);
             for (int v = 0; v < 4; v++)
             {
                 var mask = keepOff[v];
@@ -273,6 +277,7 @@ namespace LiveryStudio
         void LoadMask(ConfigNode parent)
         {
             separateStacked = B(parent, "separateStacked", false);
+            glassMaskDone = B(parent, "glassMasked", false); maskSerial++;
             foreach (var n in parent.GetNodes("KEEPOFF"))
             {
                 int v = (int)F(n, "view", -1), w = (int)F(n, "width", 0), h = (int)F(n, "height", 0);

@@ -156,6 +156,7 @@ namespace LiveryStudio
         // ---------- material ----------
         void DrawMaterialPanel(Box2 box)
         {
+            if (!MaterialShaders) { customMaterial = false; return; }
             string label = !customMaterial ? "Plain" : MaterialLabelFor(spec, gloss, metal);
             materialOpen = PanelHeader(box, "Material: " + label, materialOpen, true);
             if (!materialOpen) return;
@@ -170,7 +171,7 @@ namespace LiveryStudio
             for (int i = 0; i < MaterialNames.Length; i++)
             {
                 var r = new Rect(x + (i % 4) * 77, y + (i / 4) * 28, 74, 25);
-                if (ui.Button(r, MaterialNames[i], null)) { spec = MaterialValues[i][0]; gloss = MaterialValues[i][1]; metal = MaterialValues[i][2]; customMaterial = true; }
+                if (ui.Button(r, MaterialNames[i], "Set the shine to match this finish")) { spec = MaterialValues[i][0]; gloss = MaterialValues[i][1]; metal = MaterialValues[i][2]; customMaterial = true; }
             }
             if (ui.Button(new Rect(x + 2 * 77, y + 28, 151, 25), "Plain (default)", "Use the normal decal material", !customMaterial)) customMaterial = false;
             Widgets.Dim(new Rect(x, y + 56, w, 20), "View > Soft lighting previews shine.");
@@ -228,7 +229,7 @@ namespace LiveryStudio
             maskListScroll = BeginScroll(outer, maskListScroll, 214 + rows);
             Widgets.Label(new Rect(4, 2, w, 20), "Paint area", Theme.Text, 13, true);
             Widgets.Label(new Rect(4, 24, w, 66), maskMode == MaskMode.Wand ? "Wand: hover to see a section, [ and ] change its size, click to mask it."
-                : maskMode == MaskMode.Magic ? "Magic: drag across the colour you start on." : maskMode == MaskMode.Brush ? "Brush: drag to mask." : maskMode == MaskMode.Erase ? "Erase: drag to unmask."
+                : maskMode == MaskMode.Magic ? "Magic: drag across the colour you start on." : maskMode == MaskMode.Brush ? "Brush: drag to mask." : maskMode == MaskMode.Erase ? "Erase: drag to unmask." : maskMode == MaskMode.Polygon ? "Polygon: click around an area and close the shape. Drag points to move them, click an edge to add one, right-click or Delete to remove one. Enter masks what the camera sees inside."
                 : "Paint stays underneath and returns when the mask is cleared.", Theme.Dim, 12, false, TextAnchor.UpperLeft, true);
             Widgets.Label(new Rect(4, 96, w, 22), "Excluded surfaces (" + masked.Count + ")", Theme.Text, 13, true);
             if (masked.Count == 0)
@@ -367,7 +368,7 @@ namespace LiveryStudio
             bool tinted = ui.Check(new Rect(4, y, 80, 24), "Tint", o.useTint, "Recolours the object; white art takes the colour exactly"); if (tinted != o.useTint) { gestureOpen = false; Edit(o, () => o.useTint = tinted); }
             PropertySwatch(96, y, "Colour", o.tint, ColourTarget.Tint); y += 32;
 
-            if (ui.Button(new Rect(4, y, 130, 24), (showCrop ? "Hide" : "Show") + " crop")) showCrop = !showCrop; y += 30;
+            if (ui.Button(new Rect(4, y, 130, 24), (showCrop ? "Hide" : "Show") + " crop", "Show the trim handles on the picture")) showCrop = !showCrop; y += 30;
             if (showCrop)
             {
                 var cropRange = new Widgets.Range(0, .9f, " %", "0", 100);
@@ -429,7 +430,7 @@ namespace LiveryStudio
         {
             Widgets.Dim(new Rect(4, y, w, 22), string.IsNullOrEmpty(o.path) ? "No image chosen." : Path.GetFileName(o.path) + "  (" + o.sw + " x " + o.sh + ")"); y += 26;
             bool both = NativeFileDialog.Available;
-            if (ui.Button(new Rect(4, y, both ? w * .55f : w, 26), "Choose image...")) ChooseImage(false);
+            if (ui.Button(new Rect(4, y, both ? w * .55f : w, 26), "Choose image...", "Pick a picture from your computer")) ChooseImage(false);
             if (both && ui.Button(new Rect(4 + w * .55f + 6, y, w * .45f - 6, 26), "Library...", "Pick from the included stamps")) OpenLibrary(false);
             y += 34;
         }
@@ -454,7 +455,7 @@ namespace LiveryStudio
         }
 
         // Called inside the layer scroll view, so the pointer is in list coordinates.
-        void DragLayers(float rowHeight, float width)
+        void DragLayers(float top, float rowHeight, float width)
         {
             if (draggedLayer == null) return;
             Event e = Event.current; int count = paintObjects.Count, from = paintObjects.IndexOf(draggedLayer);
@@ -462,9 +463,9 @@ namespace LiveryStudio
             if (ui.IsDrag(e))
             {
                 draggingLayer |= Mathf.Abs(e.mousePosition.y - dragFromY) > 6;
-                if (draggingLayer) { dropGap = Mathf.Clamp(Mathf.RoundToInt(e.mousePosition.y / rowHeight), 0, count); e.Use(); }
+                if (draggingLayer) { dropGap = Mathf.Clamp(Mathf.RoundToInt((e.mousePosition.y - top) / rowHeight), 0, count); e.Use(); }
             }
-            if (draggingLayer && dropGap >= 0) Widgets.Fill(new Rect(2, dropGap * rowHeight - 2, width, 3), Theme.Accent);
+            if (draggingLayer && dropGap >= 0) Widgets.Fill(new Rect(2, top + dropGap * rowHeight - 2, width, 3), Theme.Accent);
             if (e.rawType != EventType.MouseUp) return;
             if (draggingLayer && dropGap >= 0)
             {
@@ -480,8 +481,9 @@ namespace LiveryStudio
             const float RowHeight = 34, FooterHeight = 38;
             var outer = new Rect(box.x + 2, box.y + StudioLayout.PanelHeader + 2, box.w - 4, box.h - StudioLayout.PanelHeader - FooterHeight - 2);
             int rows = paintObjects.Count + sheets.Count + (importedLayers > 0 ? 1 + (importedOpen ? GroupNames().Count : 0) : 0);
-            layerScroll = BeginScroll(outer, layerScroll, rows * RowHeight);
-            float y = 0, w = outer.width - 18;
+            float masks = MaskRowsHeight(RowHeight);
+            layerScroll = BeginScroll(outer, layerScroll, masks + rows * RowHeight);
+            float w = outer.width - 18, y = MaskRows(0, w, RowHeight), top = y;
             for (int i = paintObjects.Count - 1; i >= 0; i--, y += RowHeight)
             {
                 var o = paintObjects[i]; var row = new Rect(2, y, w, RowHeight - 2);
@@ -510,7 +512,7 @@ namespace LiveryStudio
                     }
                 }
             }
-            DragLayers(RowHeight, w);
+            DragLayers(top, RowHeight, w);
             y = SheetRows(y, w, RowHeight);
             if (importedLayers > 0) ImportedRows(y, w, RowHeight);
             EndScroll();
@@ -528,265 +530,13 @@ namespace LiveryStudio
             }
             else
             {
-                int at = sheets.IndexOf(active); bool free = group == null;
+                int at = sheets.IndexOf(active); bool free = group == null && tool != Tool.Protect;
                 if (ui.IconButton(new Rect(bx, by, 28, 28), Icon.Up, "Move paint layer up", false, free && at < sheets.Count - 1)) MoveSheet(active, 1);
                 if (ui.IconButton(new Rect(bx + 32, by, 28, 28), Icon.Down, "Move paint layer down", false, free && at > 0)) MoveSheet(active, -1);
                 if (ui.IconButton(new Rect(bx + 64, by, 28, 28), Icon.Duplicate, "Duplicate paint layer", false, free && sheets.Count < MaxSheets)) CopySheet(active);
                 if (ui.IconButton(new Rect(bx + 96, by, 28, 28), Icon.Bake, "Merge down into the layer below", false, free && at > 0)) MergeDown(active);
                 if (ui.IconButton(new Rect(bx + 128, by, 28, 28), Icon.Trash, "Delete paint layer", false, free && sheets.Count > 1)) DeleteSheet(active);
             }
-        }
-
-        // ---------- image files ----------
-        bool filesForStamp, filesForArchive, inLibrary;
-        Vector2 fileScroll;
-        string fileFolderListed, libraryQuery = "", appliedLibraryQuery;
-        readonly List<string> folderList = new List<string>(), fileList = new List<string>();
-        readonly List<string> libraryFiles = new List<string>(), libraryMatches = new List<string>();
-        bool libraryIndexed;
-        string fileError = "";
-        readonly Dictionary<string, Texture2D> fileThumbs = new Dictionary<string, Texture2D>(); readonly Queue<string> thumbQueue = new Queue<string>();
-
-        void OpenFiles(bool forStamp)
-        {
-            if (filesForFont || filesForArchive) { filesForFont = filesForArchive = false; browseDir = imageDir; inLibrary = imagesInLibrary; }
-            filesForStamp = forStamp; filesOpen = true; menu = null; fontsOpen = false; fileFolderListed = null;
-            libraryQuery = "";
-            fileScroll = Vector2.zero;
-            // first time: the picture library; afterwards wherever the user last browsed
-            if (string.IsNullOrEmpty(browseDir) || !Directory.Exists(browseDir))
-            {
-                inLibrary = inLibrary || HasLibrary;
-                browseDir = inLibrary || (forStamp && Directory.Exists(StampDir)) ? StampDir : FirstFolder("Pictures", Environment.SpecialFolder.MyPictures);
-            }
-        }
-        // On Windows, files from the computer come from the system dialog; the studio's own browser keeps the stamp library.
-        string computerFolder;
-        const string PictureFilter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.gif";
-        bool PickFromComputer(string title, string filter, Action<string> choose)
-        {
-            string file; if (!NativeFileDialog.Open(title, filter, computerFolder, out file)) return false;
-            if (file == null) return true;
-            try { computerFolder = Path.GetDirectoryName(file); } catch (ArgumentException) { }
-            fileError = ""; filesForFont = filesForArchive = false;
-            choose(file);
-            filesOpen = false; if (fileError.Length > 0) status = fileError;
-            return true;
-        }
-        void ChooseImage(bool forStamp)
-        {
-            if (!PickFromComputer("Choose an image", PictureFilter, file => { filesForStamp = forStamp; ChooseFile(file); })) OpenFiles(forStamp);
-        }
-        void OpenLibrary(bool forStamp)
-        {
-            OpenFiles(forStamp);
-            if (Directory.Exists(StampDir)) BrowseImageFolder(StampDir, true);
-        }
-        void ListFolder()
-        {
-            fileFolderListed = browseDir;
-            folderList.Clear(); fileList.Clear(); thumbQueue.Clear(); fileError = "";
-            libraryFiles.Clear(); libraryMatches.Clear(); libraryIndexed = false; appliedLibraryQuery = null;
-            try
-            {
-                if (!Directory.Exists(browseDir)) { fileError = inLibrary ? "The Stamps library folder is missing." : "Folder not found."; return; }
-                foreach (var dir in Directory.EnumerateDirectories(browseDir))
-                    if (VisibleImageFolder(dir) && (!inLibrary || !LinkedFolder(dir))) folderList.Add(dir);
-                foreach (var file in Directory.EnumerateFiles(browseDir))
-                    if (filesForArchive ? string.Equals(Path.GetExtension(file), ".zip", StringComparison.OrdinalIgnoreCase) : filesForFont ? FontFile(file) : PickerImage(file, !inLibrary)) fileList.Add(file);
-            }
-            catch (Exception e) { fileError = "Cannot read this folder: " + e.Message; }
-            folderList.Sort(StringComparer.OrdinalIgnoreCase);
-            fileList.Sort(StringComparer.OrdinalIgnoreCase);
-        }
-
-        static bool VisibleImageFolder(string path)
-        {
-            string name = Path.GetFileName(path);
-            return !name.StartsWith(".", StringComparison.Ordinal) && !name.StartsWith("$", StringComparison.Ordinal);
-        }
-
-        static bool LinkedFolder(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
-
-        static bool PickerImage(string path, bool includeUnsupported)
-        {
-            string extension = Path.GetExtension(path).ToLowerInvariant();
-            return Array.IndexOf(ImageFile.Extensions, extension) >= 0 ||
-                (includeUnsupported && Array.IndexOf(ImageFile.Refused, extension) >= 0);
-        }
-
-        List<string> SearchLibrary(string query)
-        {
-            if (!libraryIndexed)
-            {
-                libraryIndexed = true;
-                libraryFiles.AddRange(fileList);
-                var pending = new Stack<string>(folderList);
-                while (pending.Count > 0)
-                {
-                    string folder = pending.Pop();
-                    try
-                    {
-                        foreach (var file in Directory.EnumerateFiles(folder))
-                            if (PickerImage(file, false)) libraryFiles.Add(file);
-                        foreach (var child in Directory.EnumerateDirectories(folder))
-                            if (VisibleImageFolder(child) && !LinkedFolder(child)) pending.Push(child);
-                    }
-                    catch (Exception e) { fileError = "Some Library folders could not be read: " + e.Message; }
-                }
-                libraryFiles.Sort(StringComparer.OrdinalIgnoreCase);
-            }
-            if (query != appliedLibraryQuery)
-            {
-                appliedLibraryQuery = query;
-                string prefix = browseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-                libraryMatches.Clear();
-                foreach (var file in libraryFiles)
-                {
-                    string relative = file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? file.Substring(prefix.Length) : Path.GetFileName(file);
-                    if (Path.ChangeExtension(relative, null).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) libraryMatches.Add(file);
-                }
-                fileScroll = Vector2.zero;
-                thumbQueue.Clear();
-            }
-            return libraryMatches;
-        }
-
-        void BrowseImageFolder(string folder, bool library)
-        {
-            browseDir = folder;
-            inLibrary = library;
-            fileFolderListed = null;
-            libraryQuery = "";
-            fileScroll = Vector2.zero;
-        }
-
-        void OpenImageFolder()
-        {
-            try
-            {
-                string folder = Path.GetFullPath(browseDir);
-                if (!Directory.Exists(folder)) { fileError = "Folder not found."; return; }
-                OpenLocalFolder(folder);
-                fileError = "";
-            }
-            catch (Exception e) { fileError = "Cannot open this folder: " + e.Message; }
-        }
-        static void OpenLocalFolder(string folder)
-        {
-            string path = Path.GetFullPath(folder);
-            if (Application.platform != RuntimePlatform.WindowsPlayer) Application.OpenURL(new Uri(path).AbsoluteUri);
-            else using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = path, UseShellExecute = true })) { }
-        }
-
-        // One thumbnail per frame, so large folders don't stall the studio.
-        void LoadOneThumb()
-        {
-            if (!filesOpen || thumbQueue.Count == 0) return;
-            string file = thumbQueue.Dequeue(); if (fileThumbs.ContainsKey(file)) return;
-            Color32[] pixels; int w, h; Texture2D made = null;
-            try { if (Array.IndexOf(ImageFile.Refused, Path.GetExtension(file).ToLowerInvariant()) < 0 && new FileInfo(file).Length < 20000000 && LoadImagePixels(file, out pixels, out w, out h)) made = Shrink(pixels, w, h, 96); }
-            catch (Exception e) { Debug.LogWarning("[Studio] thumbnail: " + e.Message); }
-            fileThumbs[file] = made;
-        }
-
-        void DrawFileDialog()
-        {
-            if (fileFolderListed != browseDir) ListFolder();
-            var r = ModalFrame(780, 600, filesForArchive ? "Choose a livery ZIP" : filesForFont ? "Choose a font file" : filesForStamp ? "Choose a stamp picture" : "Choose an image");
-            float x = r.x + 16, y = r.y + 46;
-            var places = new[] { "Pictures", "Desktop", "Downloads", "Stamps", "Library" };
-            for (int i = 0; i < (filesForFont || filesForArchive ? 3 : places.Length); i++) // the picture libraries hold no fonts
-                if (ui.Button(new Rect(x + i * 102, y, 98, 26), places[i], on: i == 4 && inLibrary))
-                {
-                    string folder = i == 0 ? FirstFolder("Pictures", Environment.SpecialFolder.MyPictures) :
-                        i == 1 ? FirstFolder("Desktop", Environment.SpecialFolder.DesktopDirectory) :
-                        i == 2 ? FirstFolder("Downloads", Environment.SpecialFolder.UserProfile) : StampDir;
-                    BrowseImageFolder(folder, i == 4);
-                    return;
-                }
-            if (ui.Button(new Rect(r.xMax - 142, y, 126, 26), "Open folder", "Open the current folder in your file explorer", enabled: Directory.Exists(browseDir)))
-                OpenImageFolder();
-            y += 34;
-            string libraryRoot = Path.GetFullPath(StampDir);
-            bool canGoUp = inLibrary ? !string.Equals(Path.GetFullPath(browseDir), libraryRoot, StringComparison.OrdinalIgnoreCase) : Directory.Exists(browseDir);
-            if (ui.Button(new Rect(x, y, 50, 26), "Up", enabled: canGoUp))
-            {
-                var parent = Directory.GetParent(browseDir);
-                if (parent != null) { BrowseImageFolder(parent.FullName, inLibrary); return; }
-            }
-            if (inLibrary)
-            {
-                string category = canGoUp ? Path.GetFileName(browseDir) : "All categories";
-                Widgets.Label(new Rect(x + 56, y, 202, 26), category, Theme.Text, 13, true);
-                Widgets.Label(new Rect(x + 264, y, 52, 26), "Search");
-                libraryQuery = ui.TextBox("librarySearch", new Rect(x + 320, y, r.width - 352, 26), libraryQuery, 100);
-            }
-            else
-            {
-                string folder = ui.TextBox("folder", new Rect(x + 56, y, r.width - 88, 26), browseDir, 400);
-                if (folder != browseDir) { browseDir = folder; fileScroll = Vector2.zero; }
-            }
-            y += 34;
-
-            string query = libraryQuery.Trim();
-            bool searching = inLibrary && query.Length > 0;
-            var shownFiles = searching ? SearchLibrary(query) : fileList;
-            if (!searching && appliedLibraryQuery != null) { appliedLibraryQuery = null; fileScroll = Vector2.zero; thumbQueue.Clear(); }
-            var outer = new Rect(x, y, r.width - 28, r.yMax - y - 52);
-            bool rows = filesForFont || filesForArchive; // no pictures, so show whole names
-            int perRow = rows ? 1 : 6; float cell = (outer.width - 20) / perRow, tall = rows ? 28 : cell;
-            float folderHeight = Mathf.Ceil(folderList.Count / 3f) * 28;
-            float total = folderHeight + Mathf.Max(32, Mathf.Ceil(shownFiles.Count / (float)perRow) * (tall + 4) + 8);
-            fileScroll = BeginScroll(outer, fileScroll, total);
-            for (int i = 0; i < folderList.Count; i++)
-            {
-                var row = new Rect((i % 3) * (outer.width - 20) / 3, (i / 3) * 28, (outer.width - 20) / 3 - 4, 26);
-                if (ui.Button(row, "▸ " + Path.GetFileName(folderList[i]))) { BrowseImageFolder(folderList[i], inLibrary); EndScroll(); return; }
-            }
-            for (int i = 0; i < shownFiles.Count; i++)
-            {
-                string file = shownFiles[i];
-                var tile = new Rect((i % perRow) * cell, folderHeight + 6 + (i / perRow) * (tall + 4), cell - 6, tall);
-                if (tile.yMax < fileScroll.y || tile.y > fileScroll.y + outer.height) continue;
-                Widgets.Fill(tile, ui.Over(tile) ? Theme.Hover : Theme.Button);
-                Texture2D thumb = null; if (!filesForFont && !filesForArchive && !fileThumbs.TryGetValue(file, out thumb)) { if (!thumbQueue.Contains(file)) thumbQueue.Enqueue(file); }
-                if (thumb != null)
-                {
-                    var preview = new Rect(tile.x + 8, tile.y + 6, tile.width - 16, tile.height - 30);
-                    Widgets.Fill(preview, StampPreviewBackground);
-                    GUI.DrawTexture(preview, thumb, ScaleMode.ScaleToFit, true);
-                }
-                string name = Path.GetFileName(file);
-                if (rows) Widgets.Label(new Rect(tile.x + 8, tile.y + 4, tile.width - 16, 20), name, Theme.Text, 13);
-                else Widgets.Label(new Rect(tile.x + 4, tile.yMax - 22, tile.width - 8, 20), name, Theme.Text, 11, false, TextAnchor.MiddleCenter);
-                ui.Hint(tile, searching ? Path.GetFileName(Path.GetDirectoryName(file)) + " / " + name : name);
-                                if (ui.Clicked(tile)) { ChooseFile(file); EndScroll(); return; }
-            }
-            if (shownFiles.Count == 0 && (searching || folderList.Count == 0))
-                Widgets.Dim(new Rect(4, folderHeight + 4, outer.width - 24, 24), filesForArchive ? "No livery ZIP files here." : searching ? "No matching images." : filesForFont ? "No folders or font files here." : "No folders or pictures here.");
-            EndScroll();
-            bool browse = NativeFileDialog.Available && !filesForArchive && !filesForFont;
-            if (fileError.Length > 0) Widgets.Label(new Rect(r.x + 16, r.yMax - 46, r.width - (browse ? 370 : 178), 38), fileError, Theme.Text, 12);
-            if (ui.Button(new Rect(r.xMax - 146, r.yMax - 42, 130, 30), "Cancel")) filesOpen = false;
-            if (browse && ui.Button(new Rect(r.xMax - 340, r.yMax - 42, 184, 30), "Browse computer...", "Pick a picture that isn't in the library"))
-                PickFromComputer("Choose an image", PictureFilter, file => ChooseFile(file));
-        }
-        static readonly Color StampPreviewBackground = new Color32(133, 139, 149, 255);
-
-        void ChooseFile(string file)
-        {
-            fileError = "";
-            if (filesForArchive) { InspectArchive(file); return; }
-            if (filesForFont) { ImportFont(file); return; }
-            if (filesForStamp)
-            {
-                LoadStamp(file); filesOpen = stamp == null; return;
-            }
-            var o = selected != null && selected.kind == ObjKind.Image ? selected : templates[(int)ObjKind.Image];
-            bool done = false; gestureOpen = false;
-            Edit(o, () => done = LoadImageInto(o, file));
-            if (done) { filesOpen = false; if (IsTemplate(o)) { creating = ObjKind.Image; status = "Click the aircraft to place " + Path.GetFileName(file) + "."; } }
         }
     }
 }

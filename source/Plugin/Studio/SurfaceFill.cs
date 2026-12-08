@@ -25,6 +25,7 @@ namespace LiveryStudio
             public int PaintTolerance;   // summed channel difference from the starting paint
             public int ColourLimit;      // how far a pixel's own colour may be from the clicked one (per channel, averaged); 0 for any
             public float CreaseCosine, DepthStep;
+            public bool FollowShading;   // compare each pixel to the one it spread from, so smooth gradients such as canopy glass stay one section
         }
 
         public sealed class Region
@@ -108,7 +109,7 @@ namespace LiveryStudio
         public static Region Grow(View[] views, int view, int seed, Rules rules, Action<int, int, Action<int, int>> across)
         {
             var start = Begin(views, view, seed, rules.EdgeLimit, rules.ColourLimit);
-            var levels = Flood(views, start, rules, across, (v, i) =>
+            var levels = Flood(views, start, rules, across, (v, i, from) =>
                 (!start.OnLine && v.Edges[i] > rules.EdgeLimit) || (start.Matching && v.Look != null && Unlike(v.Look[i], start.Wanted) > rules.ColourLimit) ? Never : 0);
             return levels.Section(views, 0, start.OnLine ? -1 : rules.EdgeLimit);
         }
@@ -117,15 +118,18 @@ namespace LiveryStudio
         // read straight off, and the settings that give clearly different sections can be picked out.
         public static Levels Explore(View[] views, int view, int seed, Rules rules, Action<int, int, Action<int, int>> across)
         {
-            var start = Begin(views, view, seed, EdgeLimit(DefaultDetail), ColourLimit(DefaultDetail));
-            return Flood(views, start, rules, across, (v, i) =>
+            var start = Begin(views, view, seed, EdgeLimit(DefaultDetail), rules.FollowShading ? 0 : ColourLimit(DefaultDetail));
+            return Flood(views, start, rules, across, (v, i, from) =>
             {
                 int edge = start.OnLine ? 0 : Needed(v.Edges[i], 4, 76);
-                int colour = !start.Matching || v.Look == null ? 0 : Needed(Unlike(v.Look[i], start.Wanted), 20, 150);
+                int colour = v.Look == null ? 0 : rules.FollowShading ? (from.HasValue ? Needed(Unlike(v.Look[i], from.Value), StepFinest, StepSpan) : 0)
+                    : !start.Matching ? 0 : Needed(Unlike(v.Look[i], start.Wanted), 20, 150);
                 return Math.Max(edge, colour);
             });
         }
 
+        // Allowed colour change from one pixel to the next when following shading.
+        const int StepFinest = 6, StepSpan = 60;
         public const float DefaultDetail = .45f;
         public const int Coarsest = 100;
         const int Never = Coarsest + 1;
@@ -267,7 +271,7 @@ namespace LiveryStudio
         }
 
         // Spreads from the seed in order of the coarseness needed, so each pixel is settled at the least that reaches it.
-        static Levels Flood(View[] views, Start start, Rules rules, Action<int, int, Action<int, int>> across, Func<View, int, int> need)
+        static Levels Flood(View[] views, Start start, Rules rules, Action<int, int, Action<int, int>> across, Func<View, int, Color32?, int> need)
         {
             var levels = new Levels { At = new byte[views.Length][], Box = new int[views.Length][], Id = start.Id, OnLine = start.OnLine };
             if (start.Id == 0) return levels;
@@ -298,7 +302,7 @@ namespace LiveryStudio
             int fromView = 0, fromIndex = 0;
             Action<int, int> offered = (to, i) =>
             {
-                if (Open(views[to], i) && Cosine(views[fromView].Facing[fromIndex], views[to].Facing[i]) >= rules.CreaseCosine) Offer(to, i, need(views[to], i));
+                if (Open(views[to], i) && Cosine(views[fromView].Facing[fromIndex], views[to].Facing[i]) >= rules.CreaseCosine) Offer(to, i, need(views[to], i, views[fromView].Look?[fromIndex]));
             };
 
             for (current = 0; current <= Coarsest; current++)
@@ -322,7 +326,7 @@ namespace LiveryStudio
                         if (n < 0 || v.Owner[n] != start.Id) { rim = true; continue; }
                         if (done[at][n] || !Open(v, n)) continue;
                         if (Mathf.Abs(v.Depth[n] - v.Depth[i]) > rules.DepthStep || Cosine(v.Facing[i], v.Facing[n]) < rules.CreaseCosine) continue;
-                        Offer(at, n, need(v, n));
+                        Offer(at, n, need(v, n, v.Look?[i]));
                     }
                     if (rim && across != null) { fromView = at; fromIndex = i; across(at, i, offered); }
                 }

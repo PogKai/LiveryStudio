@@ -14,6 +14,8 @@ Shader "LiveryStudio/Overlay"
         _ZWrite ("Depth write", Float) = 1
         _OffsetFactor ("Depth offset factor", Float) = -1
         _OffsetUnits ("Depth offset units", Float) = -1
+        _Push ("Depth push, share of distance", Float) = 0.0003
+        _PushPerMetre ("Extra push share per metre", Float) = 0.00001
     }
     SubShader
     {
@@ -23,10 +25,18 @@ Shader "LiveryStudio/Overlay"
         CGPROGRAM
         #pragma surface surf BlinnPhong alpha:blend vertex:vert finalcolor:fin
         #pragma target 3.0
+        float _Push, _PushPerMetre;
+        // Moves the vertex toward the camera along its sight line: same place on screen, nearer in depth, more so far away where depth is coarse.
+        void PushToCamera (inout appdata_full v)
+        {
+            float3 p = UnityObjectToViewPos(v.vertex.xyz);
+            p *= 1 - min(_Push + _PushPerMetre * -p.z, 0.005);
+            v.vertex.xyz = mul(unity_WorldToObject, mul(UNITY_MATRIX_I_V, float4(p, 1))).xyz;
+        }
         sampler2D _MainTex; fixed _Lit; fixed _Brightness; fixed _Opacity; fixed _Cutoff; fixed _Shininess; fixed4 _Tint;
         struct Input { float2 uv_MainTex; float depth; };
         void fin (Input IN, SurfaceOutput o, inout fixed4 color) { color.rgb *= _Brightness; }
-        void vert (inout appdata_full v, out Input o) { UNITY_INITIALIZE_OUTPUT(Input, o); o.depth = v.texcoord1.x; }
+        void vert (inout appdata_full v, out Input o) { UNITY_INITIALIZE_OUTPUT(Input, o); PushToCamera(v); o.depth = v.texcoord1.x; }
         void surf (Input IN, inout SurfaceOutput o)
         {
             // uv2.x is the depth across the piece's volume; the picture's rectangle and depth range bound the paint

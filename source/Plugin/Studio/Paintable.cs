@@ -20,6 +20,7 @@ namespace LiveryStudio
                 if (!clone.paintable || clone.overlay == null || LiveryPainter.Instance.PaintsWholeSide(clone.part)) continue;
                 for (int v = 0; v < 4; v++)
                 {
+                    if (!separateStacked && LiveryPainter.SharesOccludedFinPaint(clone.part, v)) continue;
                     if (seen[clone.partId, v] >= SeenPixels || clone.overlay.GetIndexCount(v) == 0) continue;
                     clone.overlay.SetTriangles(new int[0], v); sides++;
                     for (int t = 0; t < clone.triView.Length; t++) if (clone.triView[t] == v) { clone.triView[t] = -1; (clone.hidden ?? (clone.hidden = new HashSet<int>())).Add(t); }

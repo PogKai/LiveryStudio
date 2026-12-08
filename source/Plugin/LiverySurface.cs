@@ -363,9 +363,14 @@ namespace LiveryStudio
                 region.minX = Mathf.Min(region.minX, x); region.maxX = Mathf.Max(region.maxX, x); region.minY = Mathf.Min(region.minY, y); region.maxY = Mathf.Max(region.maxY, y);
                 float d = Vector3.Dot(hit.point - frame.centre, frame.normal); region.front = Mathf.Max(region.front, d); region.back = Mathf.Min(region.back, d);
             }
-            if (fullPart) foreach (var part in allowed)
-                if (part.partInfo.name.StartsWith("B9.Aero.Wing.Procedural.") && !regions.ContainsKey(part) && Faces(cache, part, frame))
+            foreach (var part in allowed)
+            {
+                if (regions.ContainsKey(part)) continue;
+                bool procedural = fullPart && part.partInfo.name.StartsWith("B9.Aero.Wing.Procedural.");
+                bool sharedFin = studioSurface && artMinX < artMaxX && LiveryPainter.SharesOccludedFinPaint(part, frame.view);
+                if ((procedural || sharedFin) && Faces(cache, part, frame))
                     regions[part] = new Region { part = part, minX = 0, maxX = 0, minY = 0, maxY = 0, front = float.MinValue, back = float.MaxValue };
+            }
             if (ownCache) cache.Dispose();
             var result = new List<LiveryPiece>();
             foreach (var region in regions.Values)
@@ -396,10 +401,12 @@ namespace LiveryStudio
                             minY = Mathf.Max(minY, (artMinY / (float)scan - .5f) * frame.height);
                             maxY = Mathf.Min(maxY, (artMaxY / (float)scan - .5f) * frame.height);
                         }
+                        if (minX > maxX || minY > maxY) continue;
                         u = (minX + maxX) / (2 * frame.width) + .5f; v = (minY + maxY) / (2 * frame.height) + .5f;
                         spanX = maxX - minX + .08f; spanY = maxY - minY + .08f; region.front = Mathf.Max(region.front, front);
                         if (region.part.partInfo.name.StartsWith("B9.Aero.Wing.Procedural.")) region.back = Mathf.Min(region.back, back);
                     }
+                    if (region.front == float.MinValue) continue;
                 }
                 // Detail layers bake at DetailFactor x their art density (at least the base density), up to 1536 px.
                 // Base paint is baked at 1.25x the density of the picture it comes from (about 126 px/m for a 2048 px view canvas), never above 210 px/m:

@@ -10,7 +10,7 @@ namespace LiveryStudio
     public sealed partial class Paint3D
     {
         // What survives the studio rebuilding its scene (mask changes, loading another livery).
-        sealed class Carry { public bool Mirror = true, Radial; public int Count = 4; public LiveryPainter.State Baseline; public bool Dirty, BaselineDirty, AdjustImported; public Tool Tool; public Color Colour, Second; public Dictionary<string, TuState> Recoloured; }
+        sealed class Carry { public bool Mirror = true, Radial; public int Count = 4; public LiveryPainter.State Baseline; public bool Dirty, BaselineDirty, AdjustImported, CamoOnly; public Tool Tool; public Color Colour, Second; public Dictionary<string, TuState> Recoloured; }
         static Carry carry;
 
         LiveryPainter.State baseline; bool unsaved, baselineUnsaved;
@@ -49,7 +49,8 @@ namespace LiveryStudio
             studio.FinishOpen();
             if (painter.ColourNotice != null) studio.status = painter.ColourNotice;
             if (painter.RecoveredNotice != null) { studio.status = painter.RecoveredNotice; painter.RecoveredNotice = null; }
-            if (keep != null && keep.AdjustImported && studio.importedLayers > 0) studio.FocusImportedLayers();
+            if (keep != null && keep.AdjustImported && !keep.CamoOnly && studio.importedLayers > 0) studio.FocusImportedLayers();
+            if (keep != null && keep.AdjustImported && painter.CamoSettings != null) studio.RefitCamo();
             if (fresh) studio.OfferRecovery();
             if (painter.MissingLivery != null) studio.ExplainMissingLivery(painter.MissingLivery);
         }
@@ -353,16 +354,17 @@ namespace LiveryStudio
                 return;
             }
             if (!LiveryPainter.Instance.MadeForAnotherAircraft(path)) { SwitchLivery(p => p.LoadPresetSteps(path)); return; }
+            if (LiveryPainter.Instance.CamoOnly(path)) { FitLivery(path, true); return; }
             Ask("This livery was made for a different aircraft", "Fit it to this aircraft? The sides stretch to fit, with saved layer adjustments carried over. Original part limits are cleared. You can fine-tune the copy in Layers before applying.",
                 new Choice("Fit to this aircraft", () => FitLivery(path), Theme.Accent),
                 new Choice("Open unchanged", () => SwitchLivery(p => p.LoadPresetSteps(path))),
                 new Choice("Cancel", null));
         }
-        void FitLivery(string path) { SwitchLivery(p => p.LoadPresetSteps(path, true), true); }
+        void FitLivery(string path, bool camoOnly = false) { SwitchLivery(p => p.LoadPresetSteps(path, true), true, camoOnly); }
 
 
         // Replaces the livery being edited and rebuilds the studio around it.
-        void SwitchLivery(Func<LiveryPainter, IEnumerable<WorkStep>> load, bool adjustImported = false)
+        void SwitchLivery(Func<LiveryPainter, IEnumerable<WorkStep>> load, bool adjustImported = false, bool camoOnly = false)
         {
             Action go = () =>
             {
@@ -370,7 +372,7 @@ namespace LiveryStudio
                 try { steps = load(painter); } catch (Exception e) { Warn(e.Message); Debug.LogWarning("[Studio] " + e.Message); return; }
                 foreach (var original in recoloured.Values) TuSet(original.module, original.section, original.colors);
                 if (unsaved) painter.ClearAutosave(); // the user chose to drop this work
-                var keep = new Carry { Mirror = mirror, Radial = radialMode, Count = radialCount, Tool = tool, Colour = color, Second = color2, AdjustImported = adjustImported, Recoloured = new Dictionary<string, TuState>() };
+                var keep = new Carry { Mirror = mirror, Radial = radialMode, Count = radialCount, Tool = tool, Colour = color, Second = color2, AdjustImported = adjustImported, CamoOnly = camoOnly, Recoloured = new Dictionary<string, TuState>() };
                 visible = false; ready = false; Destroy(gameObject);
                 BusyJob.Run("Opening the livery", SwitchSteps(painter, steps, keep), message => OpenFailed(message));
             };
@@ -558,12 +560,12 @@ namespace LiveryStudio
         static string PrefsFile { get { return Path.Combine(KSPUtil.ApplicationRootPath, "GameData/LiveryStudio/PluginData/studio.cfg"); } }
         void LoadPrefs()
         {
-            try { if (!File.Exists(PrefsFile)) return; var node = ConfigNode.Load(PrefsFile); uiSize = Mathf.Clamp(Num(node.GetValue("uiSize"), 1), UiSmallest, UiLargest); softLight = node.GetValue("softLight") == "True"; guideSeen = node.GetValue("guideSeen") == "True"; string lmp = node.GetValue("lmpSizeCheck"); if (lmp != null) lmpChoice = lmp == "True"; }
+            try { if (!File.Exists(PrefsFile)) return; var node = ConfigNode.Load(PrefsFile); uiSize = Mathf.Clamp(Num(node.GetValue("uiSize"), 1), UiSmallest, UiLargest); softLight = node.GetValue("softLight") == "True"; guideSeen = node.GetValue("guideSeen") == "True"; string lmp = node.GetValue("lmpSizeCheck"); if (lmp != null) lmpChoice = lmp == "True"; recentImages.Clear(); foreach (var file in node.GetValues("recentImage")) if (recentImages.Count < RecentLimit) recentImages.Add(file); }
             catch (Exception e) { Debug.LogWarning("[Studio] preferences: " + e.Message); }
         }
         void SavePrefs()
         {
-            try { Directory.CreateDirectory(Path.GetDirectoryName(PrefsFile)); var node = new ConfigNode(); node.AddValue("uiSize", Flt(uiSize)); node.AddValue("softLight", softLight); node.AddValue("guideSeen", guideSeen); if (lmpChoice.HasValue) node.AddValue("lmpSizeCheck", lmpChoice.Value); node.Save(PrefsFile); }
+            try { Directory.CreateDirectory(Path.GetDirectoryName(PrefsFile)); var node = new ConfigNode(); node.AddValue("uiSize", Flt(uiSize)); node.AddValue("softLight", softLight); node.AddValue("guideSeen", guideSeen); if (lmpChoice.HasValue) node.AddValue("lmpSizeCheck", lmpChoice.Value); foreach (var file in recentImages) node.AddValue("recentImage", file); node.Save(PrefsFile); }
             catch (Exception e) { Debug.LogWarning("[Studio] preferences: " + e.Message); }
         }
 

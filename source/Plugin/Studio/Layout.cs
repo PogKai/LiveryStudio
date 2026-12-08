@@ -32,7 +32,7 @@ namespace LiveryStudio
             return Math.Max(.5f, Math.Min(screenH / 1080f * uiSize, Math.Min(screenW / 1280f, screenH / 800f)));
         }
 
-        public static StudioLayout Make(float screenW, float screenH, float uiSize, bool colourOpen, bool materialOpen)
+        public static StudioLayout Make(float screenW, float screenH, float uiSize, bool colourOpen, bool materialOpen, bool materialShown = true)
         {
             var l = new StudioLayout(); l.Scale = ScaleFor(screenW, screenH, uiSize); l.Width = screenW / l.Scale; l.Height = screenH / l.Scale;
             float bodyY = TopBar + OptionsBar, bodyH = l.Height - bodyY - StatusBar;
@@ -40,7 +40,7 @@ namespace LiveryStudio
             l.Tools = new Box2(0, bodyY, ToolStrip, bodyH); l.Side = new Box2(l.Width - SidePanel, bodyY, SidePanel, bodyH);
             l.View = new Box2(ToolStrip, bodyY, l.Width - ToolStrip - SidePanel, bodyH);
             l.Status = new Box2(0, l.Height - StatusBar, l.Width, StatusBar);
-            float colour = colourOpen ? 292 : PanelHeader, material = materialOpen ? 210 : PanelHeader;
+            float colour = colourOpen ? 292 : PanelHeader, material = !materialShown ? 0 : materialOpen ? 210 : PanelHeader;
             float rest = bodyH - colour - material, layers = Math.Max(150, rest * .42f);
             l.Colour = new Box2(l.Side.x, bodyY, SidePanel, colour); l.Material = new Box2(l.Side.x, l.Colour.Bottom, SidePanel, material);
             l.Properties = new Box2(l.Side.x, l.Material.Bottom, SidePanel, Math.Max(PanelHeader, rest - layers));

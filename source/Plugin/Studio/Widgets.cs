@@ -179,9 +179,31 @@ namespace LiveryStudio
         }
 
         // Label (drag it to scrub), track and a box you can type into. The value only changes through one of those.
+        static readonly Dictionary<string, string> NumberTips = new Dictionary<string, string>
+        {
+            { "metal", "How metallic the paint looks" }, { "spec", "Strength of the shine" }, { "gloss", "How sharp the shine is" },
+            { "objWidth", "Width on the craft" }, { "objHeight", "Height on the craft" }, { "objAngle", "Turn it round" }, { "objOpacity", "How solid it is" },
+            { "cropL", "Trim from the left" }, { "cropR", "Trim from the right" }, { "cropT", "Trim from the top" }, { "cropB", "Trim from the bottom" },
+            { "shapeOutline", "Outline thickness" }, { "shapeOutlineBar", "Outline thickness" }, { "textOutline", "Outline thickness" },
+            { "fontPx", "Sharpness of the lettering" }, { "spacing", "Gap between letters" }, { "lineSpacing", "Gap between lines" },
+            { "fillDetail", "How finely Auto splits the surface" }, { "uiSize", "Scale the whole editor" },
+            { "brushSize", "Brush width in metres" }, { "hardness", "Edge softness; lower is softer" }, { "opacity", "How solid the paint is" },
+            { "dash", "Length of each dash" }, { "gap", "Space between dashes" }, { "tolerance", "How different a colour can be and still fill" },
+            { "fade", "Opacity at the end of the gradient" }, { "fillOpacity", "How solid the fill is" },
+            { "stampWidth", "Stamp width in metres" }, { "stampAngle", "Turn the stamp" }, { "stampOpacity", "How solid the stamp is" },
+            { "maskSize", "Brush width in metres" }, { "magicRange", "How alike colours must be to match" },
+            { "groupSize", "Resize the group" }, { "groupTurn", "Turn the group" }, { "sheetSize", "Resize this layer" },
+            { "symmetryTurn", "Turn the mirror line" }, { "symmetryTilt", "Tilt the mirror line" },
+            { "camoScale", "Pattern size. Each craft is scaled automatically; adjust to taste" },
+            { "camoDensity", "How tightly the pattern is packed" },
+            { "camoSeed", "Each number is a different arrangement" },
+            { "pickTurn", "Turn the picked shape" }, { "pickSize", "Resize the picked shape" }
+        };
+
         public bool Number(string key, Rect r, string label, ref float value, Range range, float labelWidth = 66, bool track = true)
         {
             bool changed = false; const float BoxWidth = 62;
+            string numberTip; if (track && NumberTips.TryGetValue(key, out numberTip)) Hint(new Rect(r.x, r.y, r.width - BoxWidth, r.height), numberTip);
                         var labelRect = new Rect(r.x, r.y, labelWidth, r.height);
             if (labelWidth > 0)
             {

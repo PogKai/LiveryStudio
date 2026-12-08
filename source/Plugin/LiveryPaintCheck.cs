@@ -54,6 +54,11 @@ namespace LiveryStudio
         static bool TakesPaint(Part part) { return !NeverPainted(part) && !LiveryMerge.IsLiveryPart(part); }
         // In a livery with its own part list, procedural wings get a decal on every face, seen or not.
         public bool PaintsWholeSide(Part part) { return targetParts.Count > 0 && IsWing(part); }
+        internal static bool SharesOccludedFinPaint(Part part, int view)
+        {
+            // Any wing or fin, so covered twin fins of every kind (stock, modded, B9 procedural) take side paint.
+            return view >= 2 && (part.FindModuleImplementing<ModuleLiftingSurface>() != null || part.partInfo.name.StartsWith("B9.Aero.Wing"));
+        }
         // Whether Apply will paint this part with the livery as it stands.
         public bool PaintsPart(Part part, IList<Part> parts)
         {

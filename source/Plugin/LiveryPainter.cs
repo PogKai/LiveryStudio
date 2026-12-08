@@ -1055,6 +1055,40 @@ namespace LiveryStudio
         // True when a saved livery was clearly made for a different aircraft than the one loaded.
         internal bool SeatObjects;
 
+        // True when the livery is only its camouflage: nothing painted by hand, no objects.
+        public bool CamoOnly(string path)
+        {
+            try
+            {
+                var preset = ConfigNode.Load(path)?.GetNode("LIVERY_PRESET");
+                if (preset == null || !preset.HasNode("CAMO") || preset.GetNodes("OBJECT").Length > 0) return false;
+                string root = Path.GetDirectoryName(Path.GetFullPath(path));
+                bool camo = false;
+                foreach (var layer in preset.GetNodes("LAYER")) if (!(layer.GetValue("name") ?? "").StartsWith("3D paint")) return false;
+                foreach (var sheet in preset.GetNodes("PAINTSHEET"))
+                {
+                    if (sheet.GetValue("name") == "Camouflage") { camo = true; continue; }
+                    foreach (var view in sheet.GetNodes("VIEW")) if (!BlankPng(root, view.GetValue("png"))) return false;
+                }
+                return camo;
+            }
+            catch (Exception) { return false; }
+        }
+        static bool BlankPng(string root, string relative)
+        {
+            if (string.IsNullOrEmpty(relative)) return true;
+            string file = Path.GetFullPath(Path.Combine(root, relative));
+            if (!file.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(file)) return false;
+            var canvas = PaintKit.NewCanvas(2, 2);
+            try
+            {
+                if (!PaintKit.LoadPng(canvas, File.ReadAllBytes(file))) return false;
+                foreach (var pixel in canvas.GetPixels32()) if (pixel.a != 0) return false;
+                return true;
+            }
+            finally { UnityEngine.Object.Destroy(canvas); }
+        }
+
         public bool MadeForAnotherAircraft(string path)
         {
             if (!HasCraft) return false;
@@ -1172,7 +1206,7 @@ namespace LiveryStudio
                     var module = node.AddNode("MODULE"); module.AddValue("name", LiveryMerge.PieceModule); module.AddValue("isEnabled", true);
                     module.AddValue("drawData", ""); packs.Add(piece.texture, data => module.SetValue("drawData", PaintKit.Encode(data))); module.AddValue("drawWidth", piece.texture.width); module.AddValue("drawHeight", piece.texture.height);
                     module.AddValue("scale", piece.scale); module.AddValue("depth", piece.depth); module.AddValue("opacity", 1); module.AddValue("cutoff", 0); module.AddValue("wear", 0); module.AddValue("projectMultiple", false);
-                    module.AddValue("liveryOrder", batch.order * 4 + viewIndex); module.AddValue("liveryElement", skin ? layer.name : "Base paint"); module.AddValue("liveryHide", SkipRules(piece.parent, viewIndex) + (sharedStudioSurface ? ";" + PaintKit.StudioSurfaceRule : "")); module.AddValue("liveryFullSkin", targetParts.Count > 0);
+                    module.AddValue("liveryOrder", batch.order * 4 + viewIndex); module.AddValue("liveryElement", skin ? layer.name : "Base paint"); module.AddValue("liveryHide", SkipRules(piece.parent, viewIndex) + (sharedStudioSurface ? ";" + PaintKit.StudioSurfaceRule : "") + ";" + PaintKit.PaintGlassRule + ";" + PaintKit.GlassRulesRule); module.AddValue("liveryFullSkin", targetParts.Count > 0);
                     if (layer.HasMaterial) { module.AddValue("matSpec", layer.matSpec); module.AddValue("matGloss", layer.matGloss); module.AddValue("matMetal", layer.matMetal); module.AddValue("matTint", layer.matTint.r.ToString("0.###", CultureInfo.InvariantCulture) + "," + layer.matTint.g.ToString("0.###", CultureInfo.InvariantCulture) + "," + layer.matTint.b.ToString("0.###", CultureInfo.InvariantCulture)); } module.AddValue("liveryLayer", ViewNames[viewIndex]); module.AddValue("liveryPreset", title == presetTitle ? presetName : SafeName(title)); craft.AddNode(node);
                     Destroy(piece.texture); count++;
                 }

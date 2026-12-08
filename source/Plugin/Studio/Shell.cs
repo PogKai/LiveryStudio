@@ -41,7 +41,7 @@ namespace LiveryStudio
             bool release = e.rawType == EventType.MouseUp;
             try
             {
-                layout = StudioLayout.Make(Screen.width, Screen.height, uiSize, colourOpen, materialOpen);
+                layout = StudioLayout.Make(Screen.width, Screen.height, uiSize, colourOpen, materialOpen, MaterialShaders);
                 GUI.depth = -200; GUI.matrix = Matrix4x4.Scale(new Vector3(layout.Scale, layout.Scale, 1));
                 ui.Offset = Vector2.zero; ui.PixelScale = layout.Scale; ui.TopMouse = e.mousePosition; ui.PopupOpen = menu != null || fontsOpen || shapesOpen || symmetryOpen; ui.Popup = menu != null ? popup : symmetryOpen ? SymmetryPanelRect() : shapesOpen ? ShapePickerRect() : FontPopupRect(); ui.Modal = ModalOpen || BusyJob.Active; ui.Overlay = false; ui.Unclip();
                 if (e.type == EventType.MouseDown)
@@ -128,17 +128,17 @@ namespace LiveryStudio
                 case Command.Move: SetTool(Tool.Select); break; case Command.Brush: SetTool(Tool.Brush); break; case Command.Eraser: SetTool(Tool.Eraser); break;
                 case Command.Fill: SetTool(IsFillTool(tool) && tool != Tool.Gradient ? tool : lastFill); break; case Command.Gradient: SetTool(Tool.Gradient); break;
                 case Command.Eyedropper: SetTool(Tool.Picker); break; case Command.Shape: SetTool(Tool.Shape); break; case Command.FreeShape: SetTool(Tool.FreeShape); break;
-                case Command.Confirm: if (xf != null) EndSheetTransform(true); else if (chainActive) EndChain(); else if (freePoints.Count > 0) FinishFree(); else if (PointMode) { LeavePointMode(); status = "Corners saved."; } else cropMode = false; break; case Command.Line: SetTool(Tool.Line); break;
+                case Command.Confirm: if (xf != null) EndSheetTransform(true); else if (chainActive) EndChain(); else if (PolygonDrawing) PolyConfirm(); else if (freePoints.Count > 0) FinishFree(); else if (PointMode) { LeavePointMode(); status = "Corners saved."; } else cropMode = false; break; case Command.Line: SetTool(Tool.Line); break;
                 case Command.Text: SetTool(Tool.Text); break; case Command.Image: SetTool(Tool.Image); break; case Command.Stamp: SetTool(Tool.Stamp); break; case Command.Mask: SetTool(Tool.Protect); break;
                 case Command.SwapColours: SwapColours(); break;
                 case Command.SymmetryNext: CycleSymmetry(1); break; case Command.SymmetryPrevious: CycleSymmetry(-1); break;
                 case Command.SizeDown: if (Sectioning) StepSection(-1); else size = Mathf.Max(.02f, size / 1.2f); break; case Command.SizeUp: if (Sectioning) StepSection(1); else size = Mathf.Min(1.5f, size * 1.2f); break;
-                case Command.Undo: if (xf != null) EndSheetTransform(false); else if (freePoints.Count > 0) RemoveFreePoint(); else if (!CancelDrag()) Undo(); break; case Command.Redo: EndSheetTransform(true); Redo(); break;
+                case Command.Undo: if (xf != null) EndSheetTransform(false); else if (PolygonDrawing) RemovePolyPoint(-1); else if (freePoints.Count > 0) RemoveFreePoint(); else if (!CancelDrag()) Undo(); break; case Command.Redo: EndSheetTransform(true); Redo(); break;
                 case Command.Copy: CopyObject(); break; case Command.Cut: CutObject(); break; case Command.Paste: PasteAtPointer(Event.current.mousePosition); break; case Command.Duplicate: if (selected != null) { DuplicateObject(selected); Touch(); } break;
-                case Command.Delete: if (freePoints.Count > 0) RemoveFreePoint(); else if (PointMode) RemoveCorner(vertexPicked); else if (selected != null) { DeleteObject(selected); Touch(); } break;
+                case Command.Delete: if (PolygonDrawing) RemovePolyPoint(polyPicked); else if (freePoints.Count > 0) RemoveFreePoint(); else if (PointMode) RemoveCorner(vertexPicked); else if (selected != null) { DeleteObject(selected); Touch(); } break;
                 case Command.NudgeLeft: Nudge(shift ? -.1f : -.01f, 0); break; case Command.NudgeRight: Nudge(shift ? .1f : .01f, 0); break;
                 case Command.NudgeUp: Nudge(0, shift ? .1f : .01f); break; case Command.NudgeDown: Nudge(0, shift ? -.1f : -.01f); break;
-                case Command.Cancel: if (pasteOnClick) { pasteOnClick = false; status = "Paste cancelled."; } else if (xf != null) EndSheetTransform(false); else if (!CancelDrag()) { if (menu != null || fontsOpen || shapesOpen || symmetryOpen) { menu = null; fontsOpen = shapesOpen = symmetryOpen = false; } else if (cropMode) cropMode = false; else if (chainActive) EndChain(); else if (PointMode) LeavePointMode(); else { selected = null; group = null; } } break;
+                case Command.Cancel: if (pasteOnClick) { pasteOnClick = false; status = "Paste cancelled."; } else if (xf != null) EndSheetTransform(false); else if (!CancelDrag()) { if (PolygonDrawing) CancelPoly(); else if (menu != null || fontsOpen || shapesOpen || symmetryOpen) { menu = null; fontsOpen = shapesOpen = symmetryOpen = false; } else if (cropMode) cropMode = false; else if (chainActive) EndChain(); else if (PointMode) LeavePointMode(); else { selected = null; group = null; } } break;
                 case Command.Open: OpenExplorer(); break; case Command.Save: Save(); break; case Command.SaveAs: AskSaveAs(SaveNow); break;
                 case Command.Crop: if (selected == null) { status = "Select an object to crop it."; break; } if (tool != Tool.Select) SetTool(Tool.Select); cropMode = !cropMode; break;
                 case Command.Frame: FrameCraft(); break;
@@ -156,7 +156,9 @@ namespace LiveryStudio
             x += 58;
             float before = fillDetail;
             if (ui.Number("fillDetail", new Rect(x, y + 2, 210, 24), "Detail", ref fillDetail, new Widgets.Range(0, 1, " %", "0", 100), 48) && Mathf.Abs(fillDetail - before) > .0005f) fillAuto = false;
-            return x + 222;
+            x += 222;
+            if (ui.Button(new Rect(x, y, 74, 28), "Shading", "Follow smooth shading such as canopy glass: each step compares with its neighbour, not with the clicked colour", fillShading)) fillShading = !fillShading;
+            return x + 80;
         }
 
         Tool lastFill = Tool.Fill;
@@ -165,7 +167,7 @@ namespace LiveryStudio
         {
             pasteOnClick = false;
             if (next == tool) return;
-            FinishDrag(); chainActive = false; if (next != Tool.Select) EndSheetTransform(true); group = null; CancelFree(); LeavePointMode(); if (ui != null) ui.CancelEdit(); renaming = null; renamingSheet = null; tool = next; fontsOpen = false; shapesOpen = false; colourTarget = ColourTarget.Paint; if (next != Tool.Select) cropMode = false;
+            FinishDrag(); chainActive = false; if (next != Tool.Select) EndSheetTransform(true); group = null; CancelFree(); CancelPoly(); LeavePointMode(); if (ui != null) ui.CancelEdit(); renaming = null; renamingSheet = null; tool = next; fontsOpen = false; shapesOpen = false; colourTarget = ColourTarget.Paint; if (next != Tool.Select) cropMode = false;
             if (IsFillTool(next) && next != Tool.Gradient && next != Tool.Band && next != Tool.Camo) lastFill = next;
             if (next == Tool.Image || next == Tool.Text || next == Tool.Shape || next == Tool.FreeShape) selected = null; // the panels then show settings for the next one placed
         }
@@ -185,7 +187,7 @@ namespace LiveryStudio
             }
             DrawSymmetryGuides(view); DrawPlacementGhosts(view, pointer, overView);
             if (overView) DrawFootprint(view, pointer);
-            DrawFindings(view); DrawFitPanel(view); DrawCamoPanel(view); DrawSelection(view); DrawToolOverlays(view); DrawFreeOverlay(view); DrawPointOverlay(view); DrawGroupBox(view); DrawSheetBox(view);
+            DrawFindings(view); DrawFitPanel(view); DrawCamoPanel(view); DrawSelection(view); DrawToolOverlays(view); DrawFreeOverlay(view); DrawPolyOverlay(view); DrawPointOverlay(view); DrawGroupBox(view); DrawSheetBox(view);
 
             DrawSymmetryChip();
             // view buttons first, so they take their clicks before the view does
@@ -258,6 +260,7 @@ namespace LiveryStudio
             {
                 items.Add(Item("New livery", () => SwitchLivery(p => NewSteps(p))));
                 items.Add(Item("Open livery...", () => OpenExplorer(), Shortcuts.For(Command.Open)));
+                items.Add(Item("Open livery from file...", () => OpenArchivePicker(true)));
                 items.Add(Item("Open and fit to this aircraft...", () => OpenExplorer(true)));
                 items.Add(Item("Edit this craft's livery", () => SwitchLivery(p => p.LoadPresetSteps(p.CraftPresetPath()))));
                 items.Add(MenuItem.Line);
@@ -265,6 +268,9 @@ namespace LiveryStudio
                 items.Add(Item("Save as...", () => AskSaveAs(SaveNow), Shortcuts.For(Command.SaveAs)));
                 int leftovers = painter.AutosaveLeftovers().Count;
                 items.Add(Item("Recover autosaved work...", () => OpenMenu("Recover", menuX), "", leftovers > 0));
+                items.Add(MenuItem.Line);
+                items.Add(Item("Import livery ZIP...", () => OpenArchivePicker(false)));
+                items.Add(Item("Export livery to ZIP...", ExportCurrentLivery));
                 items.Add(MenuItem.Line);
                 items.Add(Item("Advanced: flat layers and 2D editor", () => CloseThen(p => p.ShowClassic())));
                 items.Add(Item("Close studio", RequestClose));
@@ -454,7 +460,8 @@ namespace LiveryStudio
                     if (fillLines) x = DetailControls(x, y);
                     ui.Number("tolerance", new Rect(x, y + 2, 240, 24), "Tolerance", ref tolerance, new Widgets.Range(0, .6f, " %", "0", 100), 66); x += 256;
                 }
-                if (tool == Tool.FillPart || tool == Tool.FillAll)
+                if ((tool == Tool.FillPart || tool == Tool.FillAll) && !MaterialShaders) turdFill = false;
+                if ((tool == Tool.FillPart || tool == Tool.FillAll) && MaterialShaders)
                 {
                     turdFill = ui.Segments(new Rect(x, y, 240, 28), new[] { "Decal paint", "Part recolour" }, turdFill ? 1 : 0, new[] { "Paint on top of the parts", "Changes the part's own Textures Unlimited paint" }) == 1; x += 252;
                     if (turdFill)
@@ -475,7 +482,7 @@ namespace LiveryStudio
             }
             else if (tool == Tool.Picker)
             {
-                pickMaterial = ui.Segments(new Rect(x, y, 300, 28), new[] { "Colour only", "Colour + material" }, pickMaterial ? 1 : 0) == 1;
+                if (MaterialShaders) pickMaterial = ui.Segments(new Rect(x, y, 300, 28), new[] { "Colour only", "Colour + material" }, pickMaterial ? 1 : 0) == 1;
             }
             else if (tool == Tool.Shape || tool == Tool.FreeShape)
             {
@@ -543,6 +550,7 @@ namespace LiveryStudio
             int chosen = ui.Segments(new Rect(x, y, 200, 28), new[] { "Paint area", "Whole surface" }, kind, new[] {
                 "Mask an area of the surface, painted by hand or picked by shape and colour", "Take a whole piece or mesh out of the paint" }); x += 216;
             if (chosen != kind) maskMode = chosen == 1 ? lastSurfaceMask : lastAreaMask;
+            var modeBefore = maskMode;
             if (maskMode >= MaskMode.Piece)
             {
                 maskMode = lastSurfaceMask = MaskMode.Piece + ui.Segments(new Rect(x, y, 130, 28), new[] { "Piece", "Mesh" }, maskMode - MaskMode.Piece, new[] {
@@ -551,14 +559,27 @@ namespace LiveryStudio
             }
             else
             {
-                maskMode = lastAreaMask = (MaskMode)ui.Segments(new Rect(x, y, 240, 28), new[] { "Wand", "Magic", "Brush", "Erase" }, (int)maskMode, new[] {
+                maskMode = lastAreaMask = (MaskMode)ui.Segments(new Rect(x, y, 310, 28), new[] { "Wand", "Magic", "Brush", "Erase", "Polygon" }, (int)maskMode, new[] {
                     "Click a section to mask it; click it again to clear it. Shift+click adds to the last one.",
-                    "Drag to mask only the colour you start on, within the brush circle", "Drag to mask by hand", "Drag to unmask" }); x += 252;
+                    "Drag to mask only the colour you start on, within the brush circle", "Drag to mask by hand", "Drag to unmask",
+                    "Click points around an area, then press Enter. Masks what the camera sees inside the shape." }); x += 322;
                 if (maskMode == MaskMode.Wand) x = DetailControls(x, y);
-                else { ui.Number("maskSize", new Rect(x, y + 2, 190, 24), "Size", ref size, new Widgets.Range(.02f, 1.5f, " m", "0.00", 1, true), 40); x += 200; }
+                else if (maskMode == MaskMode.Polygon)
+                {
+                    polySmooth = ui.Segments(new Rect(x, y, 140, 28), new[] { "Straight", "Smooth" }, polySmooth ? 1 : 0, new[] { "Straight edges between points", "Curved edges through the points. Shift+click a point to make it sharp" }) == 1; x += 152;
+                    polyUnmask = ui.Segments(new Rect(x, y, 140, 28), new[] { "Mask", "Unmask" }, polyUnmask ? 1 : 0, new[] { "Enter masks the inside of the shape", "Enter clears the mask inside the shape" }) == 1; x += 152;
+                    if (ui.Button(new Rect(x, y, 60, 28), "Apply", "Apply the shape (Enter)", false, polyPoints.Count >= 3)) { polyClosed = true; ApplyPoly(); } x += 68;
+                }
+                else if (maskMode != MaskMode.Polygon) { ui.Number("maskSize", new Rect(x, y + 2, 190, 24), "Size", ref size, new Widgets.Range(.02f, 1.5f, " m", "0.00", 1, true), 40); x += 200; }
+                if (modeBefore == MaskMode.Polygon && maskMode != MaskMode.Polygon) CancelPoly();
                 if (maskMode == MaskMode.Magic) { ui.Number("magicRange", new Rect(x, y + 2, 180, 24), "Match", ref magicRange, new Widgets.Range(8, 120, "", "0"), 48); x += 190; }
                 if (ui.Button(new Rect(x, y, 62, 28), "Invert", "Swap the masked and open areas: mask one section, then Invert to paint only inside it")) InvertMask(); x += 68;
                 if (ui.Button(new Rect(x, y, 56, 28), "Clear", "Clear the painted mask")) ClearMask(); x += 68;
+            }
+            if (HasCanopyGlass)
+            {
+                if (ui.Button(new Rect(x, y, 90, 28), "Mask glass", "Mask all canopy glass again (it starts masked). Press again to paint over it.")) ToggleGlassMask();
+                x += 98;
             }
             if (ui.Button(new Rect(x, y, 100, 28), "Always show", "Keep both kinds of mask highlighted while using other tools", maskAlwaysShown)) maskAlwaysShown = !maskAlwaysShown;
             return x + 108;
@@ -601,7 +622,7 @@ namespace LiveryStudio
                 tool == Tool.Select ? (selected == null ? "Click an object to select it, or pick one in Layers." : cropMode ? "Drag the orange handles to trim, back out to restore.  Drag inside to move.  C or Esc: done" : "Drag to move.  White squares resize, the green dot rotates.  Shift: proportions / snap   Alt: from centre") :
                 tool == Tool.Brush || tool == Tool.Eraser ? "Drag to " + (tool == Tool.Brush ? "paint" : "erase") + ".  [ ]: brush size" + (tool == Tool.Eraser && importedLayers > 0 ? "   To erase imported paint, select its layer and choose Convert to paint." : "") :
                 tool == Tool.Shape ? "Click the aircraft to place the shape." : tool == Tool.Text ? "Set the text in Properties, then click the aircraft." : tool == Tool.Image ? "Choose an image, then click the aircraft." : tool == Tool.Stamp ? "Click to stamp the picture into the paint." :
-                tool == Tool.Line ? (lineConnected ? "Click point after point.  Esc: end the line.  Shift: snap the angle" : "Drag across the aircraft.  Shift: snap the angle") : tool == Tool.Gradient ? "Drag from where the gradient starts to where it ends." : tool == Tool.Band ? (RocketLayout ? "Drag from one edge of the band to the other. A click makes it as tall as the brush." : "Drag nose to tail across the stripe. A click makes it as long as the brush is wide.") : tool == Tool.Camo ? "Set up the camouflage on its card.  Splinter: click a shape to edit it, drag to move it." : tool == Tool.Picker ? "Click paint to pick it up." : tool == Tool.Protect ? (maskMode == MaskMode.Wand ? "Click a section to mask it, or a masked area to clear it.  Shift+click: add to the last one." : maskMode == MaskMode.Magic ? "Start on a colour and drag: only that colour is masked.  [ ]: brush size.  Higher Match takes more shades." : maskMode == MaskMode.Brush || maskMode == MaskMode.Erase ? "Drag to " + (maskMode == MaskMode.Brush ? "mask" : "unmask") + ".  [ ]: brush size" : "Click a surface to keep paint off it, or click a masked one to restore it.") : "Click to fill.";
+                tool == Tool.Line ? (lineConnected ? "Click point after point.  Esc: end the line.  Shift: snap the angle" : "Drag across the aircraft.  Shift: snap the angle") : tool == Tool.Gradient ? "Drag from where the gradient starts to where it ends." : tool == Tool.Band ? (RocketLayout ? "Drag from one edge of the band to the other. A click makes it as tall as the brush." : "Drag nose to tail across the stripe. A click makes it as long as the brush is wide.") : tool == Tool.Camo ? "Set up the camouflage on its card.  Splinter: click a shape to edit it, drag to move it." : tool == Tool.Picker ? "Click paint to pick it up." : tool == Tool.Protect ? (maskMode == MaskMode.Wand ? "Click a section to mask it, or a masked area to clear it.  Shift+click: add to the last one." : maskMode == MaskMode.Magic ? "Start on a colour and drag: only that colour is masked.  [ ]: brush size.  Higher Match takes more shades." : maskMode == MaskMode.Brush || maskMode == MaskMode.Erase ? "Drag to " + (maskMode == MaskMode.Brush ? "mask" : "unmask") + ".  [ ]: brush size" : maskMode == MaskMode.Polygon ? "Click around the area, then the first point.  Shift: sharp point.  Enter: apply" : "Click a surface to keep paint off it, or click a masked one to restore it.") : "Click to fill.";
             Widgets.Dim(new Rect(220, r.y, r.width * .47f - 220, r.height), // clear of the editor's snap labels
                 hint + "   Right-drag: orbit   Middle-drag: pan   Wheel: zoom");
             Widgets.Label(new Rect(14 + r.width * .47f, r.y, r.width * .36f, r.height), status ?? "", Theme.Text, 12);

@@ -12,6 +12,7 @@ namespace LiveryStudio
         SurfaceFill.View[] fillViews;
         Step lastAreaFill;
         bool fillAuto = true;
+        bool fillShading; // sections follow gradients instead of matching the clicked colour
         int sectionStep; // steps from the automatic choice, for the spot being previewed
         int sectionShown, sectionChoices;
         bool Sectioning { get { return tool == Tool.Fill && fillLines || WandActive; } }
@@ -129,7 +130,7 @@ namespace LiveryStudio
             for (int v = 0; v < 4; v++) { Flush(v); fillViews[v].Paint = forMask ? bare[v] : ShownOn(p.clone, v); fillViews[v].Blocked = forMask ? null : keepOff[v]; }
             at = PixelAt(p, cw[view], ch[view]);
             if (owner[view][at] != p.clone.partId) return false;
-            rules = new SurfaceFill.Rules { PaintTolerance = Mathf.RoundToInt(tolerance * 255 * 4), CreaseCosine = .64f, DepthStep = .06f };
+            rules = new SurfaceFill.Rules { PaintTolerance = Mathf.RoundToInt(tolerance * 255 * 4), CreaseCosine = .64f, DepthStep = .06f, FollowShading = fillShading };
             return true;
         }
 
@@ -256,8 +257,9 @@ namespace LiveryStudio
         // The highlight is added only to what is uploaded for display, never to the paint.
         void UpdateFillPreview()
         {
-            string settings = tool + "/" + maskMode + "/" + (fillAuto ? -1 : fillDetail) + "/" + fillAuto + "/" + tolerance + "/" + fillLines + "/" + SymmetryName() + "/" + undo.Count + "/" + redo.Count;
-            if (settings != fillSettings) { fillSettings = settings; ForgetPreview(); }
+            string settings = tool + "/" + maskMode + "/" + (fillAuto ? -1 : fillDetail) + "/" + fillAuto + "/" + tolerance + "/" + fillLines + "/" + fillShading + "/" + SymmetryName() + "/" + undo.Count + "/" + redo.Count;
+            if (settings != fillSettings) { fillSettings = settings; ForgetPreview(); polyShownKey = ""; }
+            if (PolygonActive) { PolyRefresh(); return; }
             // While a click is being made the preview stays, so the click takes exactly what is shown.
             if (Sectioning && MouseHeld && !orbiting && !panning) return;
             if (!Sectioning || fillPointer == null || orbiting || panning || !Raycast(ViewRay(fillPointer.Value), out Pick p))
@@ -357,7 +359,7 @@ namespace LiveryStudio
                 else for (int i = stops.Count - 1; i >= 0; i--) if (stops[i] < now) { next = stops[i]; break; }
                 if (next < 0) return;
                 fillDetail = SurfaceFill.DetailOf(next);
-                fillSettings = tool + "/" + maskMode + "/" + fillDetail + "/" + fillAuto + "/" + tolerance + "/" + fillLines + "/" + SymmetryName() + "/" + undo.Count + "/" + redo.Count;
+                fillSettings = tool + "/" + maskMode + "/" + fillDetail + "/" + fillAuto + "/" + tolerance + "/" + fillLines + "/" + fillShading + "/" + SymmetryName() + "/" + undo.Count + "/" + redo.Count;
             }
             ShowExplored();
         }

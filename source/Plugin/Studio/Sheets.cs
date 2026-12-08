@@ -88,7 +88,7 @@ namespace LiveryStudio
         {
             FinishDrag(); if (s != xfAnchor) EndSheetTransform(true);
             Activate(s); selected = null; group = null;
-            if (tool == Tool.Select || tool == Tool.Image || tool == Tool.Text || tool == Tool.Shape || tool == Tool.FreeShape) SetTool(Tool.Brush);
+            if (tool == Tool.Select || tool == Tool.Image || tool == Tool.Text || tool == Tool.Shape || tool == Tool.FreeShape || tool == Tool.Protect) SetTool(Tool.Brush);
             status = "Painting on " + s.name + ".";
         }
         void AddSheet()
@@ -354,7 +354,7 @@ namespace LiveryStudio
             for (int i = sheets.Count - 1; i >= 0; i--, y += rowHeight)
             {
                 var s = sheets[i]; int shownAt = sheets.Count - 1 - i; var row = new Rect(2, y, w, rowHeight - 2);
-                bool current = s == active && selected == null && group == null;
+                bool current = s == active && selected == null && group == null && tool != Tool.Protect;
                 if (current) Widgets.Fill(row, Theme.AccentSoft); else if (ui.Over(row)) Widgets.Fill(row, Theme.Hover);
                 var eye = new Rect(6, y + 5, 22, 22);
                 ui.DrawIcon(new Rect(eye.x + 2, eye.y + 2, 18, 18), s.visible ? Icon.Eye : Icon.EyeOff, Widgets.C(s.visible ? Theme.Text : Theme.Dim)); ui.Hint(eye, s.visible ? "Hide (hidden layers aren't applied)" : "Show");

@@ -18,7 +18,7 @@ namespace LiveryStudio
         static readonly string[] ToolNames = { "Brush", "Eraser", "Fill", "Fill part", "Picker", "Stamp", "Fill all", "Select", "Image", "Text", "Shape", "Line", "Gradient", "Mask" };
         static readonly string[] ChannelNames = { "Main", "Second", "Detail", "Main + Second" };
 
-        sealed class Clone { public Part part; public int partId; public Mesh mesh; public int[] triView; public bool paintable; public string key; public int[] island; public Transform tf; public bool refused; public Mesh overlay; public HashSet<int> hidden; public Material[] skin; public Matrix4x4 world; public string meshName; public bool glass; public MeshRenderer skinRenderer; public bool[][] stacked; public MeshRenderer excluded; }
+        sealed class Clone { public Part part; public int partId; public Mesh mesh; public int[] triView; public bool paintable; public string key; public int[] island; public Transform tf; public bool refused; public Mesh overlay; public HashSet<int> hidden; public Material[] skin; public Matrix4x4 world; public string meshName; public bool glass, canopy; public MeshRenderer skinRenderer; public bool[][] stacked; public MeshRenderer excluded; }
         readonly List<Clone> cloneOrder = new List<Clone>(); // build order, which settles ties between surfaces at one depth
         readonly HashSet<Part> canopyParts = new HashSet<Part>();
         sealed class PaintMat { public float spec = -1, gloss = .5f, metal; public string name = "Decal default"; }
@@ -114,6 +114,20 @@ namespace LiveryStudio
             if (label.Contains("glass") || label.Contains("canopy") || label.Contains("window") || label.Contains("visor") || label.Contains("shockcone") || label.Contains("spike") || label.Contains("transparent")) return true;
             return rend.sharedMaterial != null && rend.sharedMaterial.renderQueue >= 3000;
         }
+        // Glass of a crewed part: masked by default instead of always skipped, so the mask can be removed.
+        // Automatic glass masks cover stock parts only; modded canopies use the hand masking tools.
+        internal static bool StockPart(Part part)
+        {
+            string url = part != null && part.partInfo != null ? part.partInfo.partUrl ?? "" : "";
+            return url.StartsWith("Squad/") || url.StartsWith("SquadExpansion/");
+        }
+        internal static bool CanopyRenderer(Part part, Renderer rend)
+        {
+            if (part == null || part.CrewCapacity <= 0 || !GlassRenderer(rend) || IsFlag(part, rend.transform)) return false;
+            string name = rend.name.ToLowerInvariant();
+            foreach (var word in new[] { "spike", "shockcone", "flag", "door", "hatch" }) if (name.Contains(word)) return false;
+            return true;
+        }
 
         IEnumerable<WorkStep> BuildSteps()
         {
@@ -132,6 +146,7 @@ namespace LiveryStudio
             yield return new WorkStep(.1f, "Restoring paint", false);
             StartSheets(); if (!LoadSheets(painter)) LoadExisting(painter);
             mirrorX = frames[0].centre.x;
+            glassMaskDone = false;
             InitSymmetry(parts, carry == null);
             root = new GameObject("Paint3DScene"); root.layer = CloneLayer; objects.Add(root);
             var shader = PreviewShader();
@@ -153,12 +168,13 @@ namespace LiveryStudio
                     // The editor's selection glow and heat tint would colour the view, and the pictures the wand reads.
                     block.SetColor("_RimColor", Color.clear); block.SetColor("_TemperatureColor", Color.clear); mr.SetPropertyBlock(block);
                     if (first) { bounds = rend.bounds; first = false; } else bounds.Encapsulate(rend.bounds); AddFitPoints(rend.bounds);
-                    string key = PaintKit.MeshKey(part, rend.name); bool glass = GlassRenderer(rend);
-                    var info = new Clone { refused = !takesPaint, glass = glass, meshName = rend.name, world = rend.transform.localToWorldMatrix, part = part, partId = pid, mesh = mesh, key = key, island = PaintKit.TriangleIslands(mesh), tf = go.transform }; meshKeys.Add(key + " " + rend.bounds.size.ToString("F2") + " c" + (rend.bounds.center - part.transform.position).ToString("F2"));
+                    string key = PaintKit.MeshKey(part, rend.name); bool canopy = CanopyRenderer(part, rend), glass = !canopy && GlassRenderer(rend);
+                    if (canopy && !glassMaskDone && StockPart(part)) painter.ProtectedParts.Add(key);
+                    var info = new Clone { refused = !takesPaint, glass = glass, canopy = canopy, meshName = rend.name, world = rend.transform.localToWorldMatrix, part = part, partId = pid, mesh = mesh, key = key, island = PaintKit.TriangleIslands(mesh), tf = go.transform }; meshKeys.Add(key + " " + rend.bounds.size.ToString("F2") + " c" + (rend.bounds.center - part.transform.position).ToString("F2"));
                     var coll = go.AddComponent<MeshCollider>(); coll.sharedMesh = mesh; byCollider[coll] = info;
                     // the pointer passes through a flag to the skin under it
                     if (IsFlag(part, rend.transform)) coll.enabled = false;
-                    if (glass) DrawAfterPaint(mr);
+                    if (glass || canopy) DrawAfterPaint(mr);
                     var ov = new GameObject("overlay"); ov.layer = CloneLayer; ov.transform.SetParent(go.transform, false);
                     var om = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 }; info.overlay = om;
                     ov.AddComponent<MeshFilter>().sharedMesh = om; var orr = ov.AddComponent<MeshRenderer>();
@@ -184,6 +200,9 @@ namespace LiveryStudio
             rt = new RenderTexture(1280, 860, 24); cam.targetTexture = rt;
             var lg = new GameObject("Paint3DLight"); objects.Add(lg); lamp = lg.AddComponent<Light>(); lamp.type = LightType.Directional; lamp.cullingMask = 1 << CloneLayer; lamp.intensity = .9f; lamp.color = new Color(1f, .98f, .94f);
             BuildBall();
+            // after the camera exists: the glass check pictures the bare parts
+            var glassNow = GlassPixels(); canopyFound = cloneOrder.Exists(c => c.canopy && StockPart(c.part)) || System.Array.Exists(glassNow, p => p.Count > 0); SetAutoGlass(glassNow);
+            if (!glassMaskDone) { MaskGlassPixels(glassNow, true); glassMaskDone = true; }
             yield return new WorkStep(.82f, "Drawing the imported livery", false);
             foreach (var step in UnderlaySteps()) yield return new WorkStep(.82f + .1f * step, "Drawing the imported livery", false);
             for (int v = 0; v < 4; v++) { yield return new WorkStep(.93f + .015f * v, "Drawing the paint", false); FlushAll(v); }
@@ -230,7 +249,7 @@ namespace LiveryStudio
             for (int t = 0; t < info.triView.Length; t++)
             {
                 if (!info.refused && !info.glass && (!paintable || (hideRule != null && hideRule(t, (verts[tris[t * 3]] + verts[tris[t * 3 + 1]] + verts[tris[t * 3 + 2]]) / 3)))) excluded.Add(t);
-                if (!paintable || (canopyMask != null && canopyMask[t]) || (hideRule != null && hideRule(t, (verts[tris[t * 3]] + verts[tris[t * 3 + 1]] + verts[tris[t * 3 + 2]]) / 3))) { info.triView[t] = -1; skipped++; continue; }
+                if (!paintable || (hideRule != null && hideRule(t, (verts[tris[t * 3]] + verts[tris[t * 3 + 1]] + verts[tris[t * 3 + 2]]) / 3))) { info.triView[t] = -1; skipped++; continue; }
                 Vector3 a = verts[tris[t * 3]], b = verts[tris[t * 3 + 1]], c = verts[tris[t * 3 + 2]];
                 Vector3 wa = m.MultiplyPoint3x4(a), wb = m.MultiplyPoint3x4(b), wc = m.MultiplyPoint3x4(c);
                 Vector3 n = Facing(normalMatrix, tris, verts, normals, t, wa, wb, wc);
@@ -251,6 +270,17 @@ namespace LiveryStudio
             return LiveryFrame.SurfaceNormal(a, b, c, shadingNormal);
         }
 
+        // A triangle's own normal when a corner's stored normal runs along the face (B9 wing edges), else zero.
+        static Vector3 SideOnFacet(int[] tris, Vector3[] verts, Vector3[] normals, int t)
+        {
+            if (normals.Length != verts.Length) return Vector3.zero;
+            int a = tris[t * 3], b = tris[t * 3 + 1], c = tris[t * 3 + 2];
+            var facet = Vector3.Cross(verts[b] - verts[a], verts[c] - verts[a]).normalized; if (facet == Vector3.zero) return facet;
+            if (Vector3.Dot(facet, normals[a] + normals[b] + normals[c]) < 0) facet = -facet;
+            if (Vector3.Dot(normals[a].normalized, facet) < .8f || Vector3.Dot(normals[b].normalized, facet) < .8f || Vector3.Dot(normals[c].normalized, facet) < .8f) return facet;
+            return Vector3.zero;
+        }
+
         // The preview copy of a mesh: each triangle in the sub-mesh of the view that paints it.
         void BuildOverlay(Clone info)
         {
@@ -262,11 +292,13 @@ namespace LiveryStudio
             for (int t = 0; t < info.triView.Length; t++)
             {
                 int view = info.triView[t]; if (view < 0) continue;
+                Vector3 facet = SideOnFacet(tris, verts, normals, t);
                 for (int k = 0; k < 3; k++)
                 {
                     int vi = tris[t * 3 + k];
-                    if (normals.Length == verts.Length) overlayNormals[t * 3 + k] = normals[vi];
-                    uvs[t * 3 + k] = UV(frames[view], m.MultiplyPoint3x4(verts[vi])); overlayVerts[t * 3 + k] = verts[vi] + (lift != null ? lift[vi] : Vector3.zero) * push;
+                    if (normals.Length == verts.Length) overlayNormals[t * 3 + k] = facet != Vector3.zero ? facet : normals[vi];
+                    var away = facet != Vector3.zero ? facet : lift != null ? lift[vi] : Vector3.zero;
+                    uvs[t * 3 + k] = UV(frames[view], m.MultiplyPoint3x4(verts[vi])); overlayVerts[t * 3 + k] = verts[vi] + away * push;
                     subs[view].Add(t * 3 + k);
                 }
             }
@@ -397,7 +429,7 @@ namespace LiveryStudio
             string kind = m > .6f ? "Metallic" : m > .25f ? "Pearl" : g > .7f ? "Gloss" : g < .25f ? "Matte" : "Satin";
             return kind + " (s" + s.ToString("0.0", CultureInfo.InvariantCulture) + " g" + g.ToString("0.0", CultureInfo.InvariantCulture) + " m" + m.ToString("0.0", CultureInfo.InvariantCulture) + ")";
         }
-        byte CurrentMaterial() { return customMaterial ? MaterialIndex(spec, gloss, metal, false) : (byte)0; }
+        byte CurrentMaterial() { return customMaterial && MaterialShaders ? MaterialIndex(spec, gloss, metal, false) : (byte)0; }
 
         // ---------- painting ----------
         void Snapshot(int v)
@@ -516,18 +548,21 @@ namespace LiveryStudio
         static void Blend(ref Color32 dst, Color32 src, float a) { ObjectComposite.Blend(ref dst, src, a); }
         void Dab(Pick p, bool erase)
         {
-            int v = p.view; Snapshot(v); int W = cw[v], H = ch[v]; float pxPerM = W / frames[v].width, r = Mathf.Max(1.2f, size * .5f * pxPerM); byte matIndex = CurrentMaterial();
+            int v = p.view; int W = cw[v], H = ch[v]; float pxPerM = W / frames[v].width, r = Mathf.Max(1.2f, size * .5f * pxPerM); byte matIndex = CurrentMaterial();
             float cx = p.uv.x * W - .5f, cy = p.uv.y * H - .5f; int x0 = Mathf.Max(0, Mathf.FloorToInt(cx - r)), x1 = Mathf.Min(W - 1, Mathf.CeilToInt(cx + r)), y0 = Mathf.Max(0, Mathf.FloorToInt(cy - r)), y1 = Mathf.Min(H - 1, Mathf.CeilToInt(cy + r));
             if (lineTracking) TrackLine(v, x0, y0, x1, y1);
-            Color32 c = color; var map = owner[v]; bool soft = CapsStroke;
-            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++)
+            var ink = PrepareDabInk(v, erase, matIndex);
+            var coverage = new StrokeMath.CoverageProfile(tip, r, hardness);
+            var map = owner[v]; float pressure = opacity;
+            DabRows(x0, x1, y0, y1, y =>
             {
-                int i = y * W + x; if (map[i] == 0) continue;
-                float a = Mathf.Clamp01(StrokeMath.Coverage(tip, x - cx, y - cy, r, hardness) * opacity); if (a <= 0) continue;
-                if (soft) { SoftPixel(v, i, a, erase, matIndex); continue; }
-                if (erase) { var q = px[v][i]; q.a = (byte)(q.a * (1 - a)); px[v][i] = q; }
-                else { Blend(ref px[v][i], c, a); if (a > .35f) mi[v][i] = matIndex; }
-            }
+                for (int x = x0; x <= x1; x++)
+                {
+                    int i = y * W + x; if (map[i] == 0) continue;
+                    float a = Mathf.Clamp01(coverage.At(x - cx, y - cy) * pressure);
+                    if (a > 0) ink.Put(i, a);
+                }
+            });
             Mark(v, x0, y0, x1, y1);
             if (wrapBrush && !linePreview && tip != BrushTip.Square) WrapDab(p, erase, matIndex);
         }
@@ -561,7 +596,7 @@ namespace LiveryStudio
         void PickColour(Pick p)
         {
             int v = p.view; int x = Mathf.Clamp((int)(p.uv.x * cw[v]), 0, cw[v] - 1), y = Mathf.Clamp((int)(p.uv.y * ch[v]), 0, ch[v] - 1); Flush(v); Color32 q = ShownOn(p.clone, v)[y * cw[v] + x];
-            if (q.a > 0) { SetColour(new Color(q.r / 255f, q.g / 255f, q.b / 255f, 1)); var pm = mats[cmi[v][y * cw[v] + x]]; if (pickMaterial && pm.spec >= 0) { spec = pm.spec; gloss = pm.gloss; metal = pm.metal; customMaterial = true; } }
+            if (q.a > 0) { SetColour(new Color(q.r / 255f, q.g / 255f, q.b / 255f, 1)); var pm = mats[cmi[v][y * cw[v] + x]]; if (pickMaterial && MaterialShaders && pm.spec >= 0) { spec = pm.spec; gloss = pm.gloss; metal = pm.metal; customMaterial = true; } }
         }
         void PlaceStamp(Pick p, bool flip = false)
         {
@@ -589,6 +624,21 @@ namespace LiveryStudio
         }
 
         // ---------- Textures Unlimited recolour (TURD "Bob Ross" paints) ----------
+        // Material and part-recolour options only show when both Textures Unlimited and TURD are installed.
+        static bool? materialShaders;
+        static bool MaterialShaders
+        {
+            get
+            {
+                if (!materialShaders.HasValue)
+                {
+                    materialShaders = false;
+                    bool tu = false; foreach (var a in AssemblyLoader.loadedAssemblies) if (a.assembly != null && a.assembly.GetName().Name == "TexturesUnlimited") tu = true;
+                    materialShaders = tu && Directory.Exists(Path.Combine(KSPUtil.ApplicationRootPath, "GameData/TURD"));
+                }
+                return materialShaders.Value;
+            }
+        }
         static MethodInfo TuMethod(PartModule m, string name) { return m.GetType().GetMethod(name); }
         static string TuSection(PartModule m) { var f = m.GetType().GetField("sectionName"); return f == null ? "" : (string)f.GetValue(m); }
         static Array TuGet(PartModule module, string section)
@@ -661,17 +711,14 @@ namespace LiveryStudio
         void Apply(Vector2 normalised, bool first)
         {
             Pick p; if (!Raycast(ViewRay(normalised), out p)) { if (first) ClickedUnpainted(normalised); return; }
+            if (StrokeTool)
+            {
+                if (CanStroke(p, true)) PaintStroke(p);
+                return;
+            }
             var copies = SymmetryCopies(p);
             switch (tool)
             {
-                case Tool.Brush:
-                case Tool.Eraser:
-                    if (!CanStroke(p, true)) break;
-                    bool erase = tool == Tool.Eraser;
-                    Dab(p, erase);
-                    foreach (var m in copies) if (CanStroke(m)) Dab(m, erase);
-                    hasAnchor = true; anchor = p.point;
-                    break;
                 case Tool.Fill: if (first) AreaFill(p, copies); break;
                 case Tool.Protect: MaskApply(p, copies, first); break;
                 case Tool.FillPart:
@@ -878,7 +925,7 @@ namespace LiveryStudio
             if (visible)
             {
                 ExplainPendingMissingLivery();
-                var area = StudioLayout.Make(Screen.width, Screen.height, uiSize, colourOpen, materialOpen);
+                var area = StudioLayout.Make(Screen.width, Screen.height, uiSize, colourOpen, materialOpen, MaterialShaders);
                 FitRender(Mathf.RoundToInt(area.View.w * area.Scale), Mathf.RoundToInt(area.View.h * area.Scale));
                 if (frameWhenSized) { frameWhenSized = false; FrameCraft(); }
                 ReleaseStuckDrags(); AutosaveTick(); RenderPending(); RedrawImported(); RedrawTransform(); RenderPoints(); LoadOneThumb(); LoadExplorerThumbnail(); RenderOneSample(); UpdateMaskDisplay(); UpdateFillPreview();
@@ -924,6 +971,7 @@ namespace LiveryStudio
                     if (pasteOnClick) { PasteAtPointer(mouse); e.Use(); return; }
                     if (tool == Tool.Camo) { CamoDown(Norm(mouse)); e.Use(); return; }
                     if (MatchDown(Norm(mouse))) { e.Use(); return; }
+                    if (PolygonActive) { PolyDown(mouse, Norm(mouse), view, e.shift); e.Use(); return; }
                     int handle = IsObjectTool(tool) ? HandleAt(mouse, view) : -1;
                     if (tool == Tool.FreeShape) { FreeDown(mouse, Norm(mouse), view, e.shift); e.Use(); }
                     else if (PointDown(mouse, Norm(mouse), view, e.alt)) e.Use();
@@ -935,11 +983,12 @@ namespace LiveryStudio
                     else if (!IsObjectTool(tool) && tool != Tool.Picker && tool != Tool.Protect && !CanPaint()) e.Use();
                     else { stroking = true; BeginStroke(); if (!IsObjectTool(tool) && tool != Tool.Picker && tool != Tool.Eraser && tool != Tool.Protect) RememberColour(color); StrokeDown(mouse, Norm(mouse), e.shift); e.Use(); }
                 }
-                else if (e.button == 1) { orbiting = true; e.Use(); } else if (e.button == 2) { panning = true; e.Use(); }
+                else if (e.button == 1) { if (PolygonActive) PolyRightDown(mouse, view); orbiting = true; e.Use(); } else if (e.button == 2) { panning = true; e.Use(); }
             }
             else if (e.type == EventType.MouseDrag)
             {
-                if (freeHeld) { FreeDrag(Norm(mouse), e.shift); e.Use(); }
+                if (polyDrag >= 0) { PolyDragTo(Norm(mouse)); e.Use(); }
+                else if (freeHeld) { FreeDrag(Norm(mouse), e.shift); e.Use(); }
                 else if (vertexDrag >= 0) { DragVertex(Norm(mouse), e.shift); e.Use(); }
                 else if (groupDrag >= 0) { DragGroup(Norm(mouse), e.shift); e.Use(); }
                 else if (sheetDrag >= 0) { DragSheet(Norm(mouse), e.shift); e.Use(); }
@@ -949,11 +998,12 @@ namespace LiveryStudio
                 {
                     StrokeDrag(mouse, e.shift, view, Norm); e.Use();
                 }
-                else if (orbiting) { yaw += e.delta.x * .4f; pitch += e.delta.y * .4f; e.Use(); }
+                else if (orbiting) { if (e.delta.sqrMagnitude > 4) polyRightMoved = true; yaw += e.delta.x * .4f; pitch += e.delta.y * .4f; e.Use(); }
                 else if (panning) { target -= (cam.transform.right * e.delta.x - cam.transform.up * e.delta.y) * dist * .0012f; e.Use(); }
             }
             else if (e.type == EventType.MouseUp)
             {
+                if (e.button == 1) PolyRightUp(); polyDrag = -1;
                 CamoUp(Norm(mouse)); freeHeld = false; EndVertex(); EndGroupDrag(); sheetDrag = -1;
                 AddAwaitedCopy();
                 if (stroking) StrokeUp(Norm);

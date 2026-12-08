@@ -10,7 +10,7 @@ namespace LiveryStudio
     static class OwnPaint
     {
         static Shader shader, cutoutShader, batchShader; static bool tried;
-        const float DepthScale = 30f;
+        internal const float DepthScale = 30f;
         public static int Seen, KeptTris, DroppedRect, DroppedDepth, DroppedSteep; // counters for the build log
         public static string Stats() { string t = "triangles seen " + Seen + ", kept " + KeptTris + ", off the picture " + DroppedRect + ", outside depth " + DroppedDepth + ", too steep " + DroppedSteep; Seen = KeptTris = DroppedRect = DroppedDepth = DroppedSteep = 0; return t; }
 
