@@ -3,39 +3,40 @@ using UnityEngine;
 
 namespace LiveryStudio
 {
-    // Folds every painter decal of a craft into ONE master part (ModuleLiveryMaster) and back. Both directions keep each piece's parent, local transform,
-    // size, depth, order, material and picture, so the render is identical; only the number of parts changes.
+    // Folds every painter decal of a craft into one ModuleLiveryMaster on the root part, and back. Both directions keep each piece's parent, local transform,
+    // size, depth, order, material and picture, so the render is identical. Crafts from 1.0.1 and older hold it on a separate part, LegacyPartName.
     public static class LiveryMerge
     {
-        public const string MasterName = "liverystudio-paint";
+        public const string LegacyPartName = "liverystudio-paint", MasterModule = "ModuleLiveryMaster";
         // Temporary separate pieces used while merging; they never reach a saved craft.
         public const string PieceName = "liverystudio-piece", PieceModule = "ModuleLiveryPiece";
-        const uint BaseId = 3100000000, MasterPid = 3100099999;
+        const uint BaseId = 3100000000;
 
         // True for the painter's own parts, which are never paint targets.
         public static bool IsLiveryPart(Part part)
         {
-            if (part == null) return false;
-            if (part.GetComponent<ModuleLiveryMaster>() != null) return true;
+            if (part == null || part.partInfo == null) return false;
             // Decal parts of the separate Conformal Decals mod are left alone: never painted, never used.
-            return part.partInfo != null && part.partInfo.name.StartsWith("conformaldecals-");
+            return part.partInfo.name == LegacyPartName || part.partInfo.name.StartsWith("conformaldecals-");
         }
+
+        static bool IsLegacy(ConfigNode part) { string id = part.GetValue("part"); return id != null && id.StartsWith(LegacyPartName + "_"); }
 
         static ConfigNode Module(ConfigNode part, string name) { foreach (var m in part.GetNodes("MODULE")) if (m.GetValue("name") == name) return m; return null; }
         static string Or(string value, string fallback) { return string.IsNullOrEmpty(value) ? fallback : value; }
 
-        public static void Count(IList<Part> parts, out int decals, out int masters, out int pieces)
+        public static void Count(IList<Part> parts, out int decals, out int holders, out int pieces)
         {
-            decals = masters = pieces = 0;
+            decals = holders = pieces = 0;
             foreach (var part in parts)
             {
                 if (part == null) continue;
                 if (part.partInfo != null && part.partInfo.name == PieceName) decals++;
-                var master = part.GetComponent<ModuleLiveryMaster>(); if (master != null) { masters++; pieces += master.PieceCount; }
+                var master = part.GetComponent<ModuleLiveryMaster>(); if (master != null && master.Holds) { holders++; pieces += master.PieceCount; }
             }
         }
 
-        // Returns the number of decals folded into the master part (0 when there was nothing to merge).
+        // Returns the number of decals folded into the root part's paint module (0 when there was nothing to merge).
         public static int Merge(ConfigNode craft)
         {
             Expand(craft);
@@ -48,15 +49,8 @@ namespace LiveryStudio
                 var m = Module(p, PieceModule); if (m != null && !string.IsNullOrEmpty(m.GetValue("liveryLayer"))) decals.Add(p);
             }
             if (decals.Count == 0) return 0;
-            ConfigNode root = parts[0]; string rootId = root.GetValue("part"), masterId = MasterName + "_" + MasterPid;
-            var master = new ConfigNode("PART");
-            master.AddValue("part", masterId); master.AddValue("partName", "Part"); master.AddValue("persistentId", MasterPid.ToString());
-            master.AddValue("pos", root.GetValue("pos")); master.AddValue("attPos", "0,0,0"); master.AddValue("attPos0", "0,0,0");
-            master.AddValue("rot", "0,0,0,1"); master.AddValue("attRot", "0,0,0,1"); master.AddValue("attRot0", "0,0,0,1"); master.AddValue("mir", "1,1,1"); master.AddValue("symMethod", "Mirror");
-            master.AddValue("autostrutMode", "Off"); master.AddValue("rigidAttachment", "False"); master.AddValue("istg", "-1"); master.AddValue("resPri", "0"); master.AddValue("dstg", "0"); master.AddValue("sidx", "-1");
-            master.AddValue("sqor", "-1"); master.AddValue("sepI", "-1"); master.AddValue("attm", "1"); master.AddValue("sameVesselCollision", "False"); master.AddValue("modCost", "0"); master.AddValue("modMass", "0"); master.AddValue("modSize", "0,0,0");
-            master.AddValue("srfN", "srfAttach," + rootId + ",section,0|0|0.100000001,0|0|-1,0|0|0.100000001");
-            var module = master.AddNode("MODULE"); module.AddValue("name", "ModuleLiveryMaster"); module.AddValue("isEnabled", "True");
+            ConfigNode root = parts[0];
+            var module = new ConfigNode("MODULE"); module.AddValue("name", MasterModule); module.AddValue("isEnabled", "True");
             module.AddValue(PaintFormat.Key, PaintFormat.Current);
             var removed = new HashSet<string>(); int merged = 0;
             foreach (var d in decals)
@@ -74,8 +68,96 @@ namespace LiveryStudio
             if (merged == 0) return 0;
             foreach (var d in decals) if (removed.Contains(d.GetValue("part"))) craft.RemoveNode(d);
             StripLinks(craft, removed);
-            root.AddValue("link", masterId); craft.AddNode(master);
+            root.AddNode(module);
             return merged;
+        }
+
+        // Takes all stored paint off a craft: paint parts and paint modules. Adds the removed part ids to removed.
+        public static void RemovePaint(ConfigNode craft, HashSet<string> removed)
+        {
+            foreach (var p in craft.GetNodes("PART"))
+            {
+                if (IsLegacy(p)) { removed.Add(p.GetValue("part")); craft.RemoveNode(p); continue; }
+                ConfigNode m; while ((m = Module(p, MasterModule)) != null) p.RemoveNode(m);
+            }
+        }
+
+        // Moves paint from 1.0.1-style paint parts onto the part each was attached to and removes those parts. Returns how many moved.
+        public static int Migrate(ConfigNode craft)
+        {
+            var parts = craft.GetNodes("PART"); if (parts.Length == 0) return 0;
+            var byId = new Dictionary<string, ConfigNode>(); foreach (var p in parts) { string id = p.GetValue("part"); if (id != null) byId[id] = p; }
+            var removed = new HashSet<string>();
+            foreach (var legacy in parts)
+            {
+                if (!IsLegacy(legacy)) continue;
+                string[] srf = (legacy.GetValue("srfN") ?? "").Split(','); ConfigNode host = null;
+                if (srf.Length > 1) byId.TryGetValue(srf[1].Trim(), out host);
+                if (host == null || IsLegacy(host)) host = parts[0];
+                if (IsLegacy(host) || !Adopt(host, Module(legacy, MasterModule))) continue;
+                removed.Add(legacy.GetValue("part")); craft.RemoveNode(legacy);
+            }
+            StripLinks(craft, removed);
+            return removed.Count;
+        }
+
+        // The same for a saved vessel, whose parts refer to each other by list index.
+        public static int MigrateVessel(ConfigNode vessel)
+        {
+            int moved = 0; var kept = new HashSet<ConfigNode>();
+            while (true)
+            {
+                var parts = vessel.GetNodes("PART"); int at = -1;
+                for (int i = 0; i < parts.Length; i++) if (parts[i].GetValue("name") == LegacyPartName && !kept.Contains(parts[i])) { at = i; break; }
+                if (at < 0) return moved;
+                int host = Index(parts[at].GetValue("parent"), parts); if (host < 0) host = Index(vessel.GetValue("root"), parts);
+                if (host < 0 || host == at || !Adopt(parts[host], Module(parts[at], MasterModule))) { kept.Add(parts[at]); continue; }
+                // parts that hung from the paint part hang from its parent instead
+                string above = parts[at].GetValue("parent") ?? "-1";
+                foreach (var p in parts) if (p != parts[at] && (p.GetValue("parent") ?? "").Trim() == at.ToString()) p.SetValue("parent", above);
+                vessel.RemoveNode(parts[at]); Reindex(vessel, at); moved++;
+            }
+        }
+
+        // A part index that names a real part other than a paint part, else -1.
+        static int Index(string value, ConfigNode[] parts)
+        {
+            int i; return int.TryParse(value, out i) && i >= 0 && i < parts.Length && parts[i].GetValue("name") != LegacyPartName ? i : -1;
+        }
+
+        // Puts a paint module onto a part, joining paint the part already holds. False when either was saved by a newer version.
+        static bool Adopt(ConfigNode host, ConfigNode module)
+        {
+            if (module == null) return true;
+            var own = Module(host, MasterModule);
+            if (own == null) { host.AddNode(module.CreateCopy()); return true; }
+            if (!PaintFormat.Reads(own) || !PaintFormat.Reads(module)) return false;
+            if (!own.HasValue(PaintFormat.Key)) own.AddValue(PaintFormat.Key, PaintFormat.Current);
+            foreach (var piece in module.GetNodes("PIECE")) own.AddNode(piece.CreateCopy());
+            return true;
+        }
+
+        // Shifts the part indices of a vessel after the part at gone was removed.
+        static void Reindex(ConfigNode vessel, int gone)
+        {
+            foreach (ConfigNode.Value v in vessel.values) if (v.name == "root") v.value = Shift(v.value, gone);
+            foreach (var p in vessel.GetNodes("PART"))
+                foreach (ConfigNode.Value v in p.values)
+                {
+                    if (v.name == "parent" || v.name == "sym") v.value = Shift(v.value, gone);
+                    else if (v.name == "srfN" || v.name == "attN")
+                    {
+                        int comma = v.value.IndexOf(','); if (comma < 0) continue;
+                        int end = v.value.IndexOf(',', comma + 1); if (end < 0) end = v.value.Length;
+                        v.value = v.value.Substring(0, comma) + ", " + Shift(v.value.Substring(comma + 1, end - comma - 1), gone) + v.value.Substring(end);
+                    }
+                }
+        }
+
+        static string Shift(string index, int gone)
+        {
+            int i; if (!int.TryParse(index.Trim(), out i)) return index;
+            return (i == gone ? -1 : i > gone ? i - 1 : i).ToString();
         }
 
         static void StripLinks(ConfigNode craft, HashSet<string> ids)
@@ -84,21 +166,21 @@ namespace LiveryStudio
                 for (int i = p.values.Count - 1; i >= 0; i--) if (p.values[i].name == "link" && ids.Contains(p.values[i].value)) p.values.Remove(p.values[i]);
         }
 
-        public static bool IsMaster(ConfigNode part) { return Module(part, "ModuleLiveryMaster") != null; }
-        public static bool IsNewer(ConfigNode part) { var m = Module(part, "ModuleLiveryMaster"); return m != null && !PaintFormat.Reads(m); }
+        public static bool HasPaintModule(ConfigNode part) { return Module(part, MasterModule) != null; }
+        public static bool IsNewer(ConfigNode part) { var m = Module(part, MasterModule); return m != null && !PaintFormat.Reads(m); }
 
-        // Returns the number of decals recreated from master parts.
+        // Returns the number of decals recreated from paint modules.
         public static int Expand(ConfigNode craft)
         {
-            var parts = craft.GetNodes("PART"); var masters = new List<ConfigNode>();
-            foreach (var p in parts) if (IsMaster(p) && !IsNewer(p)) masters.Add(p);
-            if (masters.Count == 0) return 0;
+            var parts = craft.GetNodes("PART"); var holders = new List<ConfigNode>();
+            foreach (var p in parts) if (HasPaintModule(p) && !IsNewer(p)) holders.Add(p);
+            if (holders.Count == 0) return 0;
             var byId = new Dictionary<string, ConfigNode>(); var byPid = new Dictionary<string, ConfigNode>(); var used = new HashSet<string>();
             foreach (var p in parts) { byId[p.GetValue("part")] = p; used.Add(p.GetValue("part")); string pid = p.GetValue("persistentId"); if (pid != null) { byPid[pid] = p; used.Add(pid); } }
             uint next = BaseId; int count = 0; var removed = new HashSet<string>();
-            foreach (var master in masters)
+            foreach (var master in holders)
             {
-                removed.Add(master.GetValue("part")); var module = Module(master, "ModuleLiveryMaster"); if (module == null) continue;
+                var module = Module(master, MasterModule);
                 foreach (var piece in module.GetNodes("PIECE"))
                 {
                     ConfigNode parent; if (!byId.TryGetValue(piece.GetValue("parent") ?? "", out parent) && !byPid.TryGetValue(piece.GetValue("parentPid") ?? "", out parent)) continue;
@@ -120,7 +202,8 @@ namespace LiveryStudio
                     parent.AddValue("link", partId); craft.AddNode(node); count++;
                 }
             }
-            foreach (var master in masters) craft.RemoveNode(master);
+            foreach (var master in holders)
+                if (IsLegacy(master)) { removed.Add(master.GetValue("part")); craft.RemoveNode(master); } else master.RemoveNode(Module(master, MasterModule));
             StripLinks(craft, removed);
             return count;
         }

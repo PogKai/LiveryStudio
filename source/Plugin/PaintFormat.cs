@@ -1,6 +1,6 @@
 namespace LiveryStudio
 {
-    // Version of the paint records in a master part; no value means the first format.
+    // Version of the paint records in a part's paint module; no value means the first format.
     public static class PaintFormat
     {
         public const string Key = "paintFormat", Current = "1";

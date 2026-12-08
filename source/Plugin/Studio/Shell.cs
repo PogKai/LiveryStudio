@@ -167,7 +167,7 @@ namespace LiveryStudio
         {
             pasteOnClick = false;
             if (next == tool) return;
-            FinishDrag(); chainActive = false; if (next != Tool.Select) EndSheetTransform(true); group = null; CancelFree(); CancelPoly(); LeavePointMode(); if (ui != null) ui.CancelEdit(); renaming = null; renamingSheet = null; tool = next; fontsOpen = false; shapesOpen = false; colourTarget = ColourTarget.Paint; if (next != Tool.Select) cropMode = false;
+            FinishDrag(); EndPins(); chainActive = false; if (next != Tool.Select) EndSheetTransform(true); group = null; CancelFree(); CancelPoly(); LeavePointMode(); if (ui != null) ui.CancelEdit(); renaming = null; renamingSheet = null; tool = next; fontsOpen = false; shapesOpen = false; colourTarget = ColourTarget.Paint; if (next != Tool.Select) cropMode = false;
             if (IsFillTool(next) && next != Tool.Gradient && next != Tool.Band && next != Tool.Camo) lastFill = next;
             if (next == Tool.Image || next == Tool.Text || next == Tool.Shape || next == Tool.FreeShape) selected = null; // the panels then show settings for the next one placed
         }
@@ -187,7 +187,7 @@ namespace LiveryStudio
             }
             DrawSymmetryGuides(view); DrawPlacementGhosts(view, pointer, overView);
             if (overView) DrawFootprint(view, pointer);
-            DrawFindings(view); DrawFitPanel(view); DrawCamoPanel(view); DrawSelection(view); DrawToolOverlays(view); DrawFreeOverlay(view); DrawPolyOverlay(view); DrawPointOverlay(view); DrawGroupBox(view); DrawSheetBox(view);
+            DrawFindings(view); DrawFitBox(view); DrawPins(view); DrawFitPanel(view); DrawCamoPanel(view); DrawSelection(view); DrawToolOverlays(view); DrawFreeOverlay(view); DrawPolyOverlay(view); DrawPointOverlay(view); DrawGroupBox(view); DrawSheetBox(view);
 
             DrawSymmetryChip();
             // view buttons first, so they take their clicks before the view does
@@ -311,7 +311,6 @@ namespace LiveryStudio
                 items.Add(Item("Adjust fit...", OpenFitPanel, "", paintObjects.Count > 0 || importedLayers > 0));
                 items.Add(Item("Undo last apply", () => CloseThen(p => p.UndoApply()), "", painter.CanUndoApply));
                 items.Add(MenuItem.Line);
-                items.Add(Item("Replace earlier paint decals when applying", () => painter.ReplaceExisting = !painter.ReplaceExisting, "", true, painter.ReplaceExisting));
                 items.Add(Item("Check size for LunaMultiplayer when applying", () => { LmpSizeCheck = !LmpSizeCheck; SavePrefs(); }, "", true, LmpSizeCheck));
                 items.Add(MenuItem.Line);
                 items.Add(Item("Store current part colours in livery", () => { painter.CaptureColors(); status = painter.Status; Touch(); }));

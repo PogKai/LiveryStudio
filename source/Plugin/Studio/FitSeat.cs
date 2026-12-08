@@ -7,6 +7,7 @@ namespace LiveryStudio
     {
         // Markings the last fit could not place where they were aimed, by object id.
         readonly Dictionary<int, string> fitFlags = new Dictionary<int, string>();
+        readonly Dictionary<int, Vector3> fitSpots = new Dictionary<int, Vector3>(); // where each flagged marking was left
 
         // A livery fitted from another craft keeps its old depths, so each marking is set back onto the surface it faces.
         void SeatFittedObjects()
@@ -14,15 +15,23 @@ namespace LiveryStudio
             int lost = 0, slid = 0; fitFlags.Clear();
             foreach (var o in paintObjects)
             {
-                if (!SeatObject(o, out float moved)) { lost++; fitFlags[o.id] = "no surface"; }
-                else if (moved > .05f) { slid++; fitFlags[o.id] = "moved " + moved.ToString("0.0") + " m"; }
+                bool seated = SeatObject(o, out float moved); FlagFit(o, seated, moved);
+                if (!seated) lost++; else if (moved > .05f) slid++;
             }
             for (int v = 0; v < 4; v++) MarkAll(v);
-            if (lost + slid > 0) status = (lost + slid) + (lost + slid == 1 ? " marking needs" : " markings need") + " checking. See Adjust fit.";
             Debug.Log("[Studio] fitted markings seated: " + (paintObjects.Count - lost) + ", moved to reach the craft: " + slid + ", without a surface: " + lost);
             foreach (var flag in fitFlags) Debug.Log("[Studio] fit check: " + paintObjects.Find(o => o.id == flag.Key).name + " " + flag.Value);
-            if (paintObjects.Count > 0) OpenFitPanel();
+            fitPending = true;
         }
+
+        // Flags a marking the fit could not put where it was aimed; a marking that seats cleanly loses its flag.
+        void FlagFit(PaintObject o, bool seated, float slid)
+        {
+            if (seated && slid <= .05f) { fitFlags.Remove(o.id); fitSpots.Remove(o.id); return; }
+            fitFlags[o.id] = seated ? "moved " + slid.ToString("0.0") + " m" : "no surface";
+            fitSpots[o.id] = FitSpot(o);
+        }
+        static Vector3 FitSpot(PaintObject o) { return o.world + new Vector3(o.wrapOffset.x, o.wrapOffset.y, 0); }
 
         // Puts a marking on the surface under its spot; "moved" is how far it had to slide to find one.
         bool SeatObject(PaintObject o, out float moved)

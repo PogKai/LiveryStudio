@@ -223,7 +223,18 @@ namespace LiveryStudio
         readonly bool[][] fillShown = new bool[4][];
         readonly int[][] fillShownBox = new int[4][];
         Vector2? fillPointer;
-        long fillResting = -1; float fillRestingSince; string fillSettings = "";
+        long fillResting = -1; float fillRestingSince;
+        struct FillState
+        {
+            public Tool tool; public MaskMode mask; public float detail, tolerance; public bool auto, lines, shading; public int symmetry, undo, redo;
+            public bool Same(FillState o) { return tool == o.tool && mask == o.mask && detail.Equals(o.detail) && tolerance.Equals(o.tolerance) && auto == o.auto && lines == o.lines && shading == o.shading && symmetry == o.symmetry && undo == o.undo && redo == o.redo; }
+        }
+        // What the fill preview depends on. undo = -1 matches nothing, so the first frame clears the preview.
+        FillState fillSettings = new FillState { undo = -1 };
+        FillState FillSettings(float detail)
+        {
+            return new FillState { tool = tool, mask = maskMode, detail = detail, tolerance = tolerance, auto = fillAuto, lines = fillLines, shading = fillShading, symmetry = !mirror ? 0 : RadialOn ? 1 + radialCount : 1, undo = undo.Count, redo = redo.Count };
+        }
         const float FillRest = .15f;
         static readonly Color32 FillTint = new Color32(60, 220, 255, 255);
 
@@ -257,8 +268,8 @@ namespace LiveryStudio
         // The highlight is added only to what is uploaded for display, never to the paint.
         void UpdateFillPreview()
         {
-            string settings = tool + "/" + maskMode + "/" + (fillAuto ? -1 : fillDetail) + "/" + fillAuto + "/" + tolerance + "/" + fillLines + "/" + fillShading + "/" + SymmetryName() + "/" + undo.Count + "/" + redo.Count;
-            if (settings != fillSettings) { fillSettings = settings; ForgetPreview(); polyShownKey = ""; }
+            var settings = FillSettings(fillAuto ? -1 : fillDetail);
+            if (!settings.Same(fillSettings)) { fillSettings = settings; ForgetPreview(); polyShownKey = ""; }
             if (PolygonActive) { PolyRefresh(); return; }
             // While a click is being made the preview stays, so the click takes exactly what is shown.
             if (Sectioning && MouseHeld && !orbiting && !panning) return;
@@ -359,7 +370,7 @@ namespace LiveryStudio
                 else for (int i = stops.Count - 1; i >= 0; i--) if (stops[i] < now) { next = stops[i]; break; }
                 if (next < 0) return;
                 fillDetail = SurfaceFill.DetailOf(next);
-                fillSettings = tool + "/" + maskMode + "/" + fillDetail + "/" + fillAuto + "/" + tolerance + "/" + fillLines + "/" + fillShading + "/" + SymmetryName() + "/" + undo.Count + "/" + redo.Count;
+                fillSettings = FillSettings(fillDetail);
             }
             ShowExplored();
         }

@@ -82,7 +82,7 @@ namespace LiveryStudio
             for (int y = y0; y <= y1; y++) { Array.Copy(picture.Under, y * W + x0, dst, y * W + x0, w); Array.Clear(dstMi, y * W + x0, w); }
             foreach (var s in sheets) if (s.visible) LayOver(dst, dstMi, PixelsOf(s, v), MaterialsOf(s, v), W, x0, y0, x1, y1);
             foreach (var o in paintObjects) if (!Overlaid(skip, o)) CompositeObject(o, v, dst, dstMi, x0, y0, x1, y1, step);
-            HideMasked(v, dst, dstMi, picture.Under, x0, y0, x1, y1);
+            HideMasked(v, dst, dstMi, x0, y0, x1, y1);
         }
 
         // A large block upload would allocate a large array every frame; the whole buffer needs none.

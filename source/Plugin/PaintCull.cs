@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace LiveryStudio
 {
-    // Skips merged paint pieces too small on screen to show, in flight only, never on the active vessel.
+    // Skips paint pieces too small on screen to show, in flight only, never on the active vessel.
     // Detail paint under 3 px is skipped; base paint always draws.
     static class PaintCull
     {
@@ -15,6 +15,8 @@ namespace LiveryStudio
             if (!HighLogic.LoadedSceneIsFlight || camera.orthographic) return 0f;
             return camera.projectionMatrix.m11 * camera.pixelHeight * .5f;
         }
+
+        public static bool Culls(bool detail) { return (detail ? DetailPx : BasePx) > 0f; }
 
         public static bool TooSmall(float scale, Vector3 eye, Vector3 centre, float radius, bool detail, Part parent, Vessel active)
         {

@@ -89,7 +89,7 @@ namespace LiveryStudio
             EditorGuard.Release("studio");
         }
 
-        void Touch() { unsaved = true; MarkChanged(); }
+        void Touch() { unsaved = true; changeStamp++; MarkChanged(); if (!pinApplying) EndPins(); }
 
         // ---------- view lighting ----------
         bool softLight;
@@ -527,7 +527,7 @@ namespace LiveryStudio
         void FinishDrag()
         {
             AddAwaitedCopy();
-            EndVertex(); EndGroupDrag(); sheetDrag = -1;
+            EndVertex(); EndGroupDrag(); EndFitBoxDrag(); EndPinDrag(); sheetDrag = -1;
             if (lineActive) FinishLine();
             gradDrag = false; shiftPending = false; if (stroke != null) EndStroke();
             stroking = false; handleDrag = -1; objectDrag = false; movePending = false;

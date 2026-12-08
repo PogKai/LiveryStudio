@@ -1,9 +1,10 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
 namespace LiveryStudio
 {
-    // The keep-off mask: places no paint or picture shows, on screen or on Apply. What lies under it is kept.
+    // The keep-off mask: places no paint shows, studio or loaded livery, on screen or on Apply.
     public sealed partial class Paint3D
     {
         enum MaskMode { Wand, Magic, Brush, Erase, Polygon, Piece, Mesh }
@@ -22,8 +23,8 @@ namespace LiveryStudio
         bool WandActive { get { return tool == Tool.Protect && maskMode == MaskMode.Wand; } }
         bool MaskPainting { get { return tool == Tool.Protect && (maskMode <= MaskMode.Erase); } }
 
-        // Where masked, the display goes back to what lay under the paint.
-        void HideMasked(int v, Color32[] shown, byte[] materials, Color32[] under, int x0, int y0, int x1, int y1)
+        // Where masked, the display shows the bare part.
+        void HideMasked(int v, Color32[] shown, byte[] materials, int x0, int y0, int x1, int y1)
         {
             var mask = keepOff[v]; if (mask == null) return;
             for (int y = y0; y <= y1; y++)
@@ -31,7 +32,7 @@ namespace LiveryStudio
                 {
                     int i = y * cw[v] + x;
                     if (!mask[i]) continue;
-                    shown[i] = under == null ? default(Color32) : under[i]; materials[i] = 0;
+                    shown[i] = default(Color32); materials[i] = 0;
                 }
         }
 
@@ -192,6 +193,18 @@ namespace LiveryStudio
         static int PixelAt(Pick p, int w, int h)
         {
             return Mathf.Clamp((int)(p.uv.y * h), 0, h - 1) * w + Mathf.Clamp((int)(p.uv.x * w), 0, w - 1);
+        }
+        // Apply-time test for loaded livery: frame (u,v) of a view to this view's mask; null when it has none.
+        public Func<float, float, bool> MaskCut(int v, LiveryFrame frame)
+        {
+            var mask = keepOff[v]; if (mask == null || System.Array.IndexOf(mask, true) < 0) return null;
+            var f = frames[v]; int w = cw[v], h = ch[v];
+            return (u, t) =>
+            {
+                var uv = UV(f, frame.Point(u, t));
+                if (uv.x < 0 || uv.x >= 1 || uv.y < 0 || uv.y >= 1) return false;
+                return mask[Mathf.Clamp((int)(uv.y * h), 0, h - 1) * w + Mathf.Clamp((int)(uv.x * w), 0, w - 1)];
+            };
         }
         bool Masked(Pick p) { var mask = keepOff[p.view]; return mask != null && mask[PixelAt(p, cw[p.view], ch[p.view])]; }
 

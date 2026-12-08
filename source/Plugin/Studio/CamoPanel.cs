@@ -280,7 +280,7 @@ namespace LiveryStudio
                 int was = Mathf.Min(camoShapes[camoPick].Colour, camoCount - 1), now = ui.Segments(new Rect(x + 66, y, 40 * camoCount, 26), names, was, new[] { "Primary colour", "Second colour", "Third colour", "Fourth colour" });
                 if (now != was) SetShapeColour(now);
                 y += 32;
-                ui.Number("pickTurn", new Rect(x, y, w, 24), "Turn", ref pickTurn, new Widgets.Range(-180, 180, "Ã‚Â°", "0"), 56); y += 30;
+                ui.Number("pickTurn", new Rect(x, y, w, 24), "Turn", ref pickTurn, new Widgets.Range(-180, 180, "°", "0"), 56); y += 30;
                 ui.Number("pickSize", new Rect(x, y, w, 24), "Size", ref pickSize, new Widgets.Range(.3f, 2.5f, " %", "0", 100), 56); y += 32;
                 if (camoPick >= 0 && ui.Button(new Rect(x, y, 120, 26), "Delete shape", "Remove the picked shape")) DeleteShape();
             }

@@ -203,17 +203,17 @@ namespace LiveryStudio
         {
             int v = FacingView(group); if (v < 0) return;
             var warp = WarpOf(group, v); var pictures = Pictures(group, v); if (warp == null || pictures.Count == 0) return;
-            var at = new Vector2[LayerWarp.Points];
+            int side = LayerWarp.SideOf(warp); var at = new Vector2[side * side];
             for (int i = 0; i < at.Length; i++) ToScreen(WarpWorld(v, WarpShown(pictures[0], v, LayerWarp.Point(warp, i))), view, out at[i]);
             var colour = new Color(1f, .62f, .15f, .95f);
-            for (int j = 0; j < LayerWarp.Side; j++)
-                for (int i = 0; i < LayerWarp.Side; i++)
+            for (int j = 0; j < side; j++)
+                for (int i = 0; i < side; i++)
                 {
-                    int a = j * LayerWarp.Side + i;
-                    if (i + 1 < LayerWarp.Side) Line(at[a], at[a + 1], colour, 1);
-                    if (j + 1 < LayerWarp.Side) Line(at[a], at[a + LayerWarp.Side], colour, 1);
+                    int a = j * side + i;
+                    if (i + 1 < side) Line(at[a], at[a + 1], colour, 1);
+                    if (j + 1 < side) Line(at[a], at[a + side], colour, 1);
                 }
-            foreach (var p in at) Dot(p, 5.5f, colour);
+            foreach (var p in at) Dot(p, side > LayerWarp.Side ? 2.5f : 5.5f, colour);
         }
 
         // Redraws the sides whose imported layers changed, at most once per frame.
@@ -261,6 +261,7 @@ namespace LiveryStudio
             for (int i = 0; i < 4; i++) Line(BoxScreen(box, centre, v, i, view), BoxScreen(box, centre, v, (i + 1) % 4, view), colour, 2);
             Line(BoxScreen(box, centre, v, 6, view), BoxScreen(box, centre, v, 8, view), colour, 1);
             foreach (int h in new[] { 0, 1, 2, 3, 8 }) Dot(BoxScreen(box, centre, v, h, view), h == 8 ? 5 : 4.5f, h == 8 ? new Color(.3f, 1f, .5f) : Color.white);
+            for (int h = 4; h < 8; h++) Dot(BoxScreen(box, centre, v, h, view), 4.5f, new Color(1f, .8f, .2f));
         }
         // True when the press starts moving, resizing or turning the selected layer.
         bool GroupDown(Vector2 mouse, Vector2 normalised, Rect view)
@@ -270,7 +271,7 @@ namespace LiveryStudio
             {
                 var warp = WarpOf(group, v); var pictures = Pictures(group, v); if (warp == null || pictures.Count == 0) return false;
                 int point = -1; float near = 12; Vector2 s;
-                for (int i = 0; i < LayerWarp.Points; i++)
+                for (int i = 0; i < LayerWarp.PointsOf(warp); i++)
                 {
                     if (!ToScreen(WarpWorld(v, WarpShown(pictures[0], v, LayerWarp.Point(warp, i))), view, out s)) continue;
                     float d = (s - mouse).magnitude; if (d < near) { near = d; point = i; }
@@ -281,8 +282,16 @@ namespace LiveryStudio
                 return true;
             }
             int handle = -1; float closest = 11;
-            foreach (int h in new[] { 0, 1, 2, 3, 8 }) { float d = (BoxScreen(box, centre, v, h, view) - mouse).magnitude; if (d < closest) { closest = d; handle = h; } }
+            for (int h = 0; h <= 8; h++) { float d = (BoxScreen(box, centre, v, h, view) - mouse).magnitude; if (d < closest) { closest = d; handle = h; } }
             P2 local; if (!PlanePoint(v, centre, normalised, out local)) return false;
+            if (handle >= 4 && handle < 8)
+            {
+                // a side square stretches the layer one way, applied when the mouse is let go
+                float x0, x1, y0, y1; GroupBounds(group, v, out x0, out x1, out y0, out y1); var f = frames[v];
+                var plane = centre - f.right * ((x0 + x1) / 2) - f.up * ((y0 + y1) / 2);
+                BeginFitDrag(handle, v, group, new[] { x0, x1, y0, y1 }, plane, new P2(local.x + (x0 + x1) / 2, local.y + (y0 + y1) / 2));
+                return true;
+            }
             if (handle < 0 && (Mathf.Abs(local.x) > box.W / 2 || Mathf.Abs(local.y) > box.H / 2))
             {
                 return false;
@@ -342,7 +351,7 @@ namespace LiveryStudio
             bool keep = ui.Check(new Rect(4, y, w, 24), "Keep to its original parts", first.keepParts, "Off: once moved, the layer can paint any part it lands on");
             if (keep != first.keepParts) { gestureOpen = false; ChangeGroup(group, (p, v) => p.keepParts = keep); gestureOpen = false; } y += 32;
             bool warped = false; foreach (var p in Pictures(group)) warped |= p.placeWarp != null;
-            if (ui.Button(new Rect(4, y, w / 2 - 3, 26), "Warp", "Pull nine points to bend or stretch the layer on the side facing you", warpMode)) warpMode = !warpMode;
+            if (ui.Button(new Rect(4, y, w / 2 - 3, 26), "Warp", "Pull nine points to bend the layer on the side facing you. The yellow squares on its box stretch it one way.", warpMode)) warpMode = !warpMode;
             if (ui.Button(new Rect(4 + w / 2 + 3, y, w / 2 - 3, 26), "Reset warp", "Put the nine points back", false, warped)) ResetWarp(group);
             y += 32;
             bool moved = false; foreach (var p in Pictures(group)) moved |= p.Placed;

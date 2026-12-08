@@ -94,10 +94,9 @@ namespace LiveryStudio
             {
                 // crewed parts only: shock cones and other known glass stay paintable
                 if (!info.paintable || info.part == null || info.part.partInfo == null || info.part.CrewCapacity <= 0 || !StockPart(info.part)) continue;
-                var scale = info.tf.localScale;
                 bool exact = false; bool[] glass = null;
                 var texels = CanopyGlass.Of(info.part.partInfo.name, info.meshName, info.mesh);
-                if (texels == null && (glass = PaintKit.AutoCanopyMask(info.mesh, info.meshName, info.part.partInfo.name, (scale.x + scale.y + scale.z) / 3f, out exact)) == null) continue;
+                if (texels == null && (glass = PaintKit.AutoCanopyMask(info.mesh, info.meshName, info.part.partInfo.name, out exact)) == null) continue;
                 int before = 0; for (int v = 0; v < 4; v++) before += found[v].Count;
                 var tris = info.mesh.triangles; var verts = info.mesh.vertices; var uvs = info.mesh.uv; var m = info.world;
                 if (glass == null && uvs.Length != verts.Length) continue;

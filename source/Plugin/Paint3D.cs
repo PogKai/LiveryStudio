@@ -24,7 +24,7 @@ namespace LiveryStudio
         sealed class PaintMat { public float spec = -1, gloss = .5f, metal; public string name = "Decal default"; }
         sealed class Preset { public string name, title; public Color color; public float spec, metal; }
         sealed class TuState { public PartModule module; public string section; public Array colors; }
-        sealed class Step { public bool hasChain; public Vector3 chain; public Dictionary<int, Color32[]> px = new Dictionary<int, Color32[]>(); public Dictionary<int, byte[]> mi = new Dictionary<int, byte[]>(); public List<TuState> tu = new List<TuState>(); public Dictionary<int, bool[]> keep = new Dictionary<int, bool[]>(); public List<PaintObject> objs; public Dictionary<int, List<LiveryPaintLayer>> flat = new Dictionary<int, List<LiveryPaintLayer>>(); public Dictionary<int, List<KeyValuePair<int, LiveryPaintLayer>>> named = new Dictionary<int, List<KeyValuePair<int, LiveryPaintLayer>>>(); public List<Placed> placed; public SheetList sheetList; public bool hasCamo; public ConfigNode camo; public HashSet<string> protection; public bool Empty { get { return protection == null && keep.Count == 0 && px.Count == 0 && tu.Count == 0 && flat.Count == 0 && named.Count == 0 && placed == null && sheetList == null && objs == null && !hasCamo; } } }
+        sealed class Step { public float[][] fitBox; public bool hasChain; public Vector3 chain; public Dictionary<int, Color32[]> px = new Dictionary<int, Color32[]>(); public Dictionary<int, byte[]> mi = new Dictionary<int, byte[]>(); public List<TuState> tu = new List<TuState>(); public Dictionary<int, bool[]> keep = new Dictionary<int, bool[]>(); public List<PaintObject> objs; public Dictionary<int, List<LiveryPaintLayer>> flat = new Dictionary<int, List<LiveryPaintLayer>>(); public Dictionary<int, List<KeyValuePair<int, LiveryPaintLayer>>> named = new Dictionary<int, List<KeyValuePair<int, LiveryPaintLayer>>>(); public List<Placed> placed; public SheetList sheetList; public bool hasCamo; public ConfigNode camo; public HashSet<string> protection; public bool Empty { get { return protection == null && keep.Count == 0 && px.Count == 0 && tu.Count == 0 && flat.Count == 0 && named.Count == 0 && placed == null && sheetList == null && objs == null && !hasCamo; } } }
 
         // per-view canvas state
         readonly Texture2D[] preview = new Texture2D[4];
@@ -240,16 +240,16 @@ namespace LiveryStudio
             info.paintable = paintable; info.hidden = null;
             var tris = mesh.triangles; var verts = mesh.vertices; var normals = mesh.normals;
             info.triView = new int[tris.Length / 3];
-            var scale = info.tf.localScale; float average = (scale.x + scale.y + scale.z) / 3f;
-            var canopyMask = paintable ? PaintKit.CanopyMask(mesh, info.meshName, part.partInfo.name, average) : null;
+            var canopyMask = paintable ? PaintKit.CanopyMask(mesh, info.meshName, part.partInfo.name, tris) : null;
             if (canopyMask != null) canopyParts.Add(part);
             var normalMatrix = m.inverse.transpose;
             int skipped = 0;
             var excluded = new List<int>();
             for (int t = 0; t < info.triView.Length; t++)
             {
-                if (!info.refused && !info.glass && (!paintable || (hideRule != null && hideRule(t, (verts[tris[t * 3]] + verts[tris[t * 3 + 1]] + verts[tris[t * 3 + 2]]) / 3)))) excluded.Add(t);
-                if (!paintable || (hideRule != null && hideRule(t, (verts[tris[t * 3]] + verts[tris[t * 3 + 1]] + verts[tris[t * 3 + 2]]) / 3))) { info.triView[t] = -1; skipped++; continue; }
+                bool off = !paintable || (hideRule != null && hideRule(t, (verts[tris[t * 3]] + verts[tris[t * 3 + 1]] + verts[tris[t * 3 + 2]]) / 3));
+                if (off && !info.refused && !info.glass) excluded.Add(t);
+                if (off) { info.triView[t] = -1; skipped++; continue; }
                 Vector3 a = verts[tris[t * 3]], b = verts[tris[t * 3 + 1]], c = verts[tris[t * 3 + 2]];
                 Vector3 wa = m.MultiplyPoint3x4(a), wb = m.MultiplyPoint3x4(b), wc = m.MultiplyPoint3x4(c);
                 Vector3 n = Facing(normalMatrix, tris, verts, normals, t, wa, wb, wc);
@@ -450,6 +450,7 @@ namespace LiveryStudio
             var inverse = new Step();
             if (step.hasCamo) { inverse.hasCamo = true; inverse.camo = LiveryPainter.Instance.CamoSettings; LiveryPainter.Instance.CamoSettings = step.camo; }
             SwapMask(step, inverse);
+            if (step.fitBox != null) { inverse.fitBox = FitBoxCopy(); for (int v = 0; v < 4; v++) fitBox[v] = step.fitBox[v]; }
             if (step.protection != null)
             {
                 inverse.protection = KeepOffData.SwapGeometry(LiveryPainter.Instance.ProtectedParts, step.protection);
@@ -936,6 +937,15 @@ namespace LiveryStudio
         {
             EndSession();
             ForgetAllCrisp();
+            PaintKit.ForgetIslands();
+            foreach (var info in cloneOrder)
+            {
+                if (info.overlay != null) Destroy(info.overlay);
+                if (info.skin != null) foreach (var skinMaterial in info.skin) if (skinMaterial != null) Destroy(skinMaterial);
+                var bare = info.excluded == null ? null : info.excluded.GetComponent<MeshFilter>();
+                if (bare != null && bare.sharedMesh != null) Destroy(bare.sharedMesh);
+            }
+            if (ballMaterial != null) Destroy(ballMaterial); if (excludedMaterial != null) Destroy(excludedMaterial);
             foreach (var go in objects) if (go != null) Destroy(go);
             foreach (var mesh in posed) if (mesh != null) Destroy(mesh);
             foreach (var material in raised) if (material != null) Destroy(material);
@@ -970,7 +980,9 @@ namespace LiveryStudio
                 {
                     if (pasteOnClick) { PasteAtPointer(mouse); e.Use(); return; }
                     if (tool == Tool.Camo) { CamoDown(Norm(mouse)); e.Use(); return; }
+                    if (PinDown(mouse, Norm(mouse), view)) { e.Use(); return; }
                     if (MatchDown(Norm(mouse))) { e.Use(); return; }
+                    if (FitBoxDown(mouse, Norm(mouse), view)) { e.Use(); return; }
                     if (PolygonActive) { PolyDown(mouse, Norm(mouse), view, e.shift); e.Use(); return; }
                     int handle = IsObjectTool(tool) ? HandleAt(mouse, view) : -1;
                     if (tool == Tool.FreeShape) { FreeDown(mouse, Norm(mouse), view, e.shift); e.Use(); }
@@ -990,6 +1002,8 @@ namespace LiveryStudio
                 if (polyDrag >= 0) { PolyDragTo(Norm(mouse)); e.Use(); }
                 else if (freeHeld) { FreeDrag(Norm(mouse), e.shift); e.Use(); }
                 else if (vertexDrag >= 0) { DragVertex(Norm(mouse), e.shift); e.Use(); }
+                else if (pinDrag != null) { DragPin(Norm(mouse)); e.Use(); }
+                else if (fitDrag >= 0) { DragFitBox(Norm(mouse), e.shift); e.Use(); }
                 else if (groupDrag >= 0) { DragGroup(Norm(mouse), e.shift); e.Use(); }
                 else if (sheetDrag >= 0) { DragSheet(Norm(mouse), e.shift); e.Use(); }
                 else if (lineActive || gradDrag) { ToolMouseDrag(mouse, Norm); e.Use(); }
@@ -1004,7 +1018,7 @@ namespace LiveryStudio
             else if (e.type == EventType.MouseUp)
             {
                 if (e.button == 1) PolyRightUp(); polyDrag = -1;
-                CamoUp(Norm(mouse)); freeHeld = false; EndVertex(); EndGroupDrag(); sheetDrag = -1;
+                CamoUp(Norm(mouse)); freeHeld = false; EndVertex(); EndGroupDrag(); EndFitBoxDrag(); EndPinDrag(); sheetDrag = -1;
                 AddAwaitedCopy();
                 if (stroking) StrokeUp(Norm);
                 if (lineActive || gradDrag) ToolMouseUp(mouse, Norm);

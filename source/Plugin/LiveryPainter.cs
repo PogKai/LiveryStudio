@@ -68,8 +68,8 @@ namespace LiveryStudio
         Vector2 scroll;
         int view, tab; bool showPresets; GUIStyle bigButton, smallText;
         string title = "My livery", status = "Load a craft, then scan a view.", undoPath;
-        bool visible, applyPending, reloadPending, replaceExisting;
-        float refreshAt;
+        bool visible, applyPending, reloadPending;
+        float refreshAt; int notedPartCount = -1; bool pointerLock;
         ApplyApproval pendingApplyApproval;
         sealed class ApplyApproval
         {
@@ -79,7 +79,6 @@ namespace LiveryStudio
             public byte[] Thumbnail;
         }
         string[] presets = new string[0];
-        public static void Open() { if (Instance != null) { Instance.visible = true; Instance.RefreshList(); } }
         void Awake()
         {
             Instance = this; GameEvents.onEditorLoad.Add(OnCraftLoaded); GameEvents.onEditorShipModified.Add(OnShipModified);
@@ -89,7 +88,12 @@ namespace LiveryStudio
         }
         void Update()
         {
-            if (colourMemory.Count == 0 && !ownReload && Time.frameCount % 60 == 0) NoteColours(); // the craft the hangar opened with
+            if (colourMemory.Count == 0 && !ownReload && Time.frameCount % 60 == 0)
+            {
+                // the craft the hangar opened with; a craft without colour sections is read once per part count
+                var ship = EditorLogic.fetch == null ? null : EditorLogic.fetch.ship; int partCount = ship == null ? 0 : ship.parts.Count;
+                if (partCount != notedPartCount) { notedPartCount = partCount; NoteColours(); }
+            }
             if (button == null && ApplicationLauncher.Ready) button = ApplicationLauncher.Instance.AddModApplication(() => { visible = false; Paint3D.Open(); }, () => visible = false, null, null, null, null, ApplicationLauncher.AppScenes.SPH | ApplicationLauncher.AppScenes.VAB, icon);
             if (applyPending && !BusyJob.Active)
             {
@@ -103,7 +107,8 @@ namespace LiveryStudio
                 status += " Save the craft to keep it.";
             }
             bool over = visible && window.Contains(new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y));
-            if (over) InputLockManager.SetControlLock(ControlTypes.EDITOR_LOCK, "LiveryPainter"); else InputLockManager.RemoveControlLock("LiveryPainter");
+            if (over) { InputLockManager.SetControlLock(ControlTypes.EDITOR_LOCK, "LiveryPainter"); pointerLock = true; }
+            else if (pointerLock) { InputLockManager.RemoveControlLock("LiveryPainter"); pointerLock = false; }
         }
         void OnDestroy()
         {
@@ -131,7 +136,7 @@ namespace LiveryStudio
             GUILayout.EndScrollView();
             GUILayout.Label(status, smallText, GUILayout.Height(44));
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button(new GUIContent("Apply to this craft", "Turns your paint into editable decals on this craft"), GUILayout.Height(34))) RequestApply();
+            if (GUILayout.Button(new GUIContent("Apply to this craft", "Puts your paint on this craft"), GUILayout.Height(34))) RequestApply();
             GUI.enabled = !string.IsNullOrEmpty(undoPath) && File.Exists(undoPath);
             if (GUILayout.Button("Undo apply", GUILayout.Height(34), GUILayout.Width(110))) Guard(UndoApply);
             GUI.enabled = true; GUILayout.EndHorizontal();
@@ -163,7 +168,7 @@ namespace LiveryStudio
             GUILayout.Label("When you are happy, press Apply to this craft below.", smallText);
             GUILayout.Space(8);
             int decals = 0, masters = 0, pieces = 0; try { LiveryMerge.Count(Parts, out decals, out masters, out pieces); } catch { }
-            GUILayout.Label(masters > 0 ? "On this craft: " + pieces + " pieces merged into " + masters + " part." : decals > 0 ? "On this craft: " + decals + " separate decal parts." : "No painted decals on this craft yet.", smallText);
+            GUILayout.Label(masters > 0 ? "On this craft: " + pieces + " paint pieces." : decals > 0 ? "On this craft: " + decals + " separate decal parts." : "No painted decals on this craft yet.", smallText);
             GUILayout.BeginHorizontal();
             GUI.enabled = true; GUILayout.EndHorizontal();
         }
@@ -231,8 +236,6 @@ namespace LiveryStudio
             if (targetParts.Count > 0) GUILayout.Label("This livery paints " + targetParts.Count + " airframe part types.", smallText);
             if (GUILayout.Button("Capture current part colours")) Guard(CaptureColors);
             GUILayout.Label(colors.Count + " recolourable part sections stored", smallText);
-            GUILayout.Space(8);
-            replaceExisting = GUILayout.Toggle(replaceExisting, "Replace earlier paint decals when applying");
             GUILayout.Space(8);
             GUILayout.Label("Liveries");
             if (GUILayout.Button("Edit this craft's saved livery")) Guard(LoadCraftPreset);
@@ -384,7 +387,7 @@ namespace LiveryStudio
         static float[] ReadWarp(string text)
         {
             if (string.IsNullOrEmpty(text)) return null;
-            var parts = text.Split(','); if (parts.Length != LayerWarp.Length) return null;
+            var parts = text.Split(','); if (!LayerWarp.ValidLength(parts.Length)) return null;
             var warp = new float[parts.Length];
             for (int i = 0; i < parts.Length; i++)
                 if (!float.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out warp[i]) || float.IsNaN(warp[i]) || Mathf.Abs(warp[i]) > 20) return null;
@@ -463,7 +466,6 @@ namespace LiveryStudio
         public string Title { get { return title; } set { title = value; } }
         public string SafeTitle { get { return SafeName(title); } }
         public string Status { get { return status; } }
-        public bool ReplaceExisting { get { return replaceExisting; } set { replaceExisting = value; } }
         public bool CanUndoApply { get { return !string.IsNullOrEmpty(undoPath) && File.Exists(undoPath); } }
         public bool HasUnsavedWork { get { return unsavedWork; } }
         // Apply can link this saved preset to another craft without changing the preset on disk.
@@ -481,11 +483,12 @@ namespace LiveryStudio
             if (!ModuleLiveryMaster.Building || BusyJob.Active || ModuleLiveryMaster.BuildSeconds < .3f || (Paint3D.Instance != null && Paint3D.Instance.Visible)) return;
             BusyJob.Bar(new Rect(Screen.width / 2 - 220, 116, 440, 40), "Placing paint on the craft", ModuleLiveryMaster.BuildProgress);
         }
+        GUIStyle noticeStyle;
         void DrawNotice()
         {
             if (string.IsNullOrEmpty(notice) || Time.realtimeSinceStartup > noticeUntil || (Paint3D.Instance != null && Paint3D.Instance.Visible)) return;
-            var style = new GUIStyle(HighLogic.Skin.box) { wordWrap = true, fontSize = 14, alignment = TextAnchor.MiddleCenter };
-            GUI.Box(new Rect(Screen.width / 2 - 300, 60, 600, 46), notice, style);
+            if (noticeStyle == null) noticeStyle = new GUIStyle(HighLogic.Skin.box) { wordWrap = true, fontSize = 14, alignment = TextAnchor.MiddleCenter };
+            GUI.Box(new Rect(Screen.width / 2 - 300, 60, 600, 46), notice, noticeStyle);
         }
         public void StudioClosed(bool unsaved) { unsavedWork = unsaved; visible = false; if (button != null) button.SetFalse(false); }
         public void ShowClassic() { visible = true; RefreshList(); }
@@ -678,32 +681,34 @@ namespace LiveryStudio
         ConfigNode StoredColour(Part part, int i, Bounds bounds)
         {
             var current = new ConfigNode("MODULE"); part.Modules[i].Save(current);
+            string role = Role(part.partInfo.name), section = Section(part.Modules[i]), index = i.ToString(CultureInfo.InvariantCulture); Vector3 position = Normalize(part.transform.position, bounds);
             ConfigNode choice = null; float best = float.MaxValue;
             foreach (var color in colors)
             {
-                if (color.GetValue("role") != Role(part.partInfo.name)) continue;
+                if (color.GetValue("role") != role) continue;
                 var source = color.GetNode("MODULE"); if (source == null) continue;
-                bool sameSection = color.GetValue("section") == Section(part.Modules[i]);
-                float distance = (ConfigNode.ParseVector3(color.GetValue("position")) - Normalize(part.transform.position, bounds)).sqrMagnitude;
+                bool sameSection = color.GetValue("section") == section;
+                float distance = (ConfigNode.ParseVector3(color.GetValue("position")) - position).sqrMagnitude;
                 if (!sameSection) distance += 2;
                 if (color.GetValue("part") != part.partInfo.name) distance += 10;
-                else if (color.GetValue("module") != i.ToString(CultureInfo.InvariantCulture)) distance += 4;
+                else if (color.GetValue("module") != index) distance += 4;
                 if (distance < best) { best = distance; choice = source; }
             }
             if (choice == null) return null;
             string set = choice.GetValue("currentTextureSet"); bool supported = set == current.GetValue("currentTextureSet");
             foreach (var config in part.partInfo.partConfig.GetNodes("MODULE"))
             {
-                if (config.GetValue("name") != "KSPTextureSwitch" || config.GetValue("sectionName") != Section(part.Modules[i])) continue;
+                if (config.GetValue("name") != "KSPTextureSwitch" || config.GetValue("sectionName") != section) continue;
                 foreach (var offered in config.GetValues("textureSet")) if (offered == set) supported = true;
             }
             if (!supported)
             {
+                var textureSets = GameDatabase.Instance.GetConfigNodes("KSP_TEXTURE_SET");
                 foreach (var config in part.partInfo.partConfig.GetNodes("MODULE"))
                 {
-                    if (config.GetValue("name") != "KSPTextureSwitch" || config.GetValue("sectionName") != Section(part.Modules[i])) continue;
+                    if (config.GetValue("name") != "KSPTextureSwitch" || config.GetValue("sectionName") != section) continue;
                     foreach (var offered in config.GetValues("textureSet"))
-                        foreach (var texture in GameDatabase.Instance.GetConfigNodes("KSP_TEXTURE_SET"))
+                        foreach (var texture in textureSets)
                             if (texture.GetValue("name") == offered && string.Equals(texture.GetValue("recolorable"), "true", StringComparison.OrdinalIgnoreCase)) { set = offered; supported = true; }
                 }
             }
@@ -715,9 +720,11 @@ namespace LiveryStudio
         {
             return LiveryNames.Clean(name);
         }
-        bool PaintExcluded(Part part, IList<Part> parts)
+        bool PaintExcluded(Part part, IList<Part> parts) { return exclusions.Count > 0 && PaintExcluded(part, CraftBounds(parts)); }
+        bool PaintExcluded(Part part, Bounds bounds)
         {
-            Vector3 position = Normalize(part.transform.position, CraftBounds(parts));
+            if (exclusions.Count == 0) return false;
+            Vector3 position = Normalize(part.transform.position, bounds);
             foreach (var node in exclusions)
             {
                 if (node.GetValue("part") != part.partInfo.name) continue;
@@ -792,7 +799,8 @@ namespace LiveryStudio
                 {
                     node.AddValue("placeMove", ConfigNode.WriteVector(layer.placeMove)); node.AddValue("placePivot", ConfigNode.WriteVector(layer.placePivot));
                     node.AddValue("placeScale", layer.placeScale.ToString("R", CultureInfo.InvariantCulture)); node.AddValue("placeTurn", layer.placeTurn.ToString("R", CultureInfo.InvariantCulture)); node.AddValue("keepParts", layer.keepParts);
-                    if (layer.placeWarp != null) node.AddValue("placeWarp", string.Join(",", Array.ConvertAll(layer.placeWarp, value => value.ToString("R", CultureInfo.InvariantCulture))));
+                    // fine grids are long, so they keep five decimals of the frame (well under a millimetre)
+                    if (layer.placeWarp != null) node.AddValue("placeWarp", string.Join(",", Array.ConvertAll(layer.placeWarp, value => value.ToString(layer.placeWarp.Length > LayerWarp.Length ? "0.#####" : "R", CultureInfo.InvariantCulture))));
                 }
                 if (layer.hasFrame) { node.AddValue("frameCentre", ConfigNode.WriteVector(layer.frameCentre)); node.AddValue("frameSize", ConfigNode.WriteVector(layer.frameSize)); }
                 if (layer.HasMaterial) { node.AddValue("matSpec", layer.matSpec); node.AddValue("matGloss", layer.matGloss); node.AddValue("matMetal", layer.matMetal); node.AddValue("matTint", layer.matTint.r.ToString("0.###", CultureInfo.InvariantCulture) + "," + layer.matTint.g.ToString("0.###", CultureInfo.InvariantCulture) + "," + layer.matTint.b.ToString("0.###", CultureInfo.InvariantCulture)); }
@@ -849,7 +857,7 @@ namespace LiveryStudio
         {
             EndPainting();
             presetRoot = Path.GetDirectoryName(Path.GetFullPath(path));
-            title = preset.GetValue("title") ?? Path.GetFileNameWithoutExtension(path); presetName = Path.GetFileNameWithoutExtension(path); presetCraft = preset.GetValue("craft"); presetBuilding = BuildingOf(preset); presetTitle = title; unsavedWork = false; ClearLayers();
+            title = preset.GetValue("title") ?? Path.GetFileNameWithoutExtension(path); presetName = null; presetCraft = preset.GetValue("craft"); presetBuilding = BuildingOf(preset); presetTitle = title; unsavedWork = true; ClearLayers();
             SymmetrySettings = preset.HasNode("SYMMETRY") ? preset.GetNode("SYMMETRY").CreateCopy() : null;
             CamoSettings = preset.HasNode("CAMO") ? preset.GetNode("CAMO").CreateCopy() : null;
             LiveryFrame[] fittedFrames = null;
@@ -874,15 +882,15 @@ namespace LiveryStudio
                 int surface; if (int.TryParse(node.GetValue("surface"), out surface)) layer.surface = Mathf.Clamp(surface, 0, 2);
                 layer.partNames = node.GetValue("parts") ?? ""; layer.hostPart = node.GetValue("hostPart") ?? ""; layer.detail = node.GetValue("detail") == "True";
                 uint.TryParse(node.GetValue("hostId"), out layer.hostId); if (node.HasValue("hostPosition")) layer.hostPosition = ConfigNode.ParseVector3(node.GetValue("hostPosition"));
-                float value; if (float.TryParse(node.GetValue("scale"), NumberStyles.Float, CultureInfo.InvariantCulture, out value)) layer.scale = Mathf.Clamp(value, .005f, 2);
-                if (float.TryParse(node.GetValue("rotation"), NumberStyles.Float, CultureInfo.InvariantCulture, out value)) layer.rotation = value;
-                if (float.TryParse(node.GetValue("opacity"), NumberStyles.Float, CultureInfo.InvariantCulture, out value)) layer.opacity = Mathf.Clamp01(value);
+                float value; if (Finite(node, "scale", out value)) layer.scale = Mathf.Clamp(value, .005f, 2);
+                if (Finite(node, "rotation", out value)) layer.rotation = value;
+                if (Finite(node, "opacity", out value)) layer.opacity = Mathf.Clamp01(value);
                 if (node.HasValue("offset")) layer.offset = ConfigNode.ParseVector2(node.GetValue("offset")); layer.mirror = node.GetValue("mirror") == "True"; layer.visible = node.GetValue("visible") != "False";
                 if (node.HasValue("placeMove"))
                 {
                     layer.placeMove = ConfigNode.ParseVector3(node.GetValue("placeMove")); layer.placePivot = ConfigNode.ParseVector3(node.GetValue("placePivot") ?? "0,0,0");
-                    if (float.TryParse(node.GetValue("placeScale"), NumberStyles.Float, CultureInfo.InvariantCulture, out value)) layer.placeScale = Mathf.Clamp(value, Placement.MinScale, Placement.MaxScale);
-                    if (float.TryParse(node.GetValue("placeTurn"), NumberStyles.Float, CultureInfo.InvariantCulture, out value)) layer.placeTurn = value;
+                    if (Finite(node, "placeScale", out value)) layer.placeScale = Mathf.Clamp(value, Placement.MinScale, Placement.MaxScale);
+                    if (Finite(node, "placeTurn", out value)) layer.placeTurn = value;
                     layer.keepParts = node.GetValue("keepParts") == "True";
                     layer.placeWarp = ReadWarp(node.GetValue("placeWarp"));
                 }
@@ -917,9 +925,9 @@ namespace LiveryStudio
                             layer.scale *= layer.frameSize.x / frame.width;
                             layer.frameCentre = frame.centre; layer.frameSize = new Vector2(frame.width, frame.height);
                         }
-                        else if (differs)
+                        else if (differs && layer.frameSize.x > .01f && layer.frameSize.y > .01f)
                         {
-                            int w = Mathf.Max(64, Mathf.RoundToInt(layer.canvas.width * frame.width / layer.frameSize.x)), h = Mathf.Max(64, Mathf.RoundToInt(layer.canvas.height * frame.height / layer.frameSize.y));
+                            int w = Mathf.Clamp(Mathf.RoundToInt(layer.canvas.width * frame.width / layer.frameSize.x), 64, 4096), h = Mathf.Clamp(Mathf.RoundToInt(layer.canvas.height * frame.height / layer.frameSize.y), 64, 4096);
                             var moved = LiveryRemap.Resample(layer.canvas, layer.frameCentre, layer.frameSize, frame, w, h); Destroy(layer.canvas); layer.canvas = moved;
                             if (layer.placeWarp != null) layer.placeWarp = LayerWarp.Reframed(layer.placeWarp, new P2(layer.frameSize.x / frame.width, layer.frameSize.y / frame.height),
                                 new P2(Vector3.Dot(layer.frameCentre - frame.centre, frame.right) / frame.width, Vector3.Dot(layer.frameCentre - frame.centre, frame.up) / frame.height));
@@ -966,6 +974,8 @@ namespace LiveryStudio
             targetParts.Clear(); foreach (var target in preset.GetNodes("TARGET")) if (target.HasValue("part")) targetParts.Add(target.GetValue("part"));
             colors.Clear(); foreach (var color in preset.GetNodes("BASECOLOR")) colors.Add(color.CreateCopy()); status = "Loaded " + title + ". Layers remain editable; Apply fits this craft.";
             craftReloaded = false; ResetColourMemory(); if (!fit && !recovering) AdoptCraftColours();
+            // linked to its file only once fully read, so a failed load never saves over it
+            presetName = Path.GetFileNameWithoutExtension(path); unsavedWork = false;
             if (fit)
             {
                 targetParts.Clear(); exclusions.Clear(); SeatObjects = true;
@@ -975,6 +985,11 @@ namespace LiveryStudio
                 presetName = null; presetCraft = null; presetBuilding = null; unsavedWork = true; status = "Fitted to this aircraft. Check markings and both sides of the fins.";
                 Debug.Log("[Studio] fitted \"" + Path.GetFileNameWithoutExtension(path) + "\" to " + craft);
             }
+        }
+
+        static bool Finite(ConfigNode node, string key, out float value)
+        {
+            return float.TryParse(node.GetValue(key), NumberStyles.Float, CultureInfo.InvariantCulture, out value) && !float.IsNaN(value) && !float.IsInfinity(value);
         }
 
         Color32[] DecodePixels(string relative, out int w, out int h)
@@ -1120,24 +1135,28 @@ namespace LiveryStudio
             foreach (var node in craft.GetNodes("PART")) if (LiveryMerge.IsNewer(node)) throw new InvalidOperationException(PaintFormat.Newer);
             var parts = Parts; var nodes = craft.GetNodes("PART"); var ids = new HashSet<string>();
             foreach (var node in nodes) foreach (var module in node.GetNodes("MODULE"))
-                if (module.GetValue("name") == LiveryMerge.PieceModule && (replaceExisting || !string.IsNullOrEmpty(module.GetValue("liveryLayer")))) { ids.Add(node.GetValue("part")); craft.RemoveNode(node); }
-            foreach (var node in craft.GetNodes("PART")) if (LiveryMerge.IsMaster(node)) { ids.Add(node.GetValue("part")); craft.RemoveNode(node); }
+                if (module.GetValue("name") == LiveryMerge.PieceModule && !string.IsNullOrEmpty(module.GetValue("liveryLayer"))) { ids.Add(node.GetValue("part")); craft.RemoveNode(node); }
+            LiveryMerge.RemovePaint(craft, ids);
             foreach (var node in craft.GetNodes("PART"))
                 for (int i = node.values.Count - 1; i >= 0; i--) if (node.values[i].name == "link" && ids.Contains(node.values[i].value)) node.values.Remove(node.values[i]);
             uint id = 3100000000; var used = new HashSet<string>(); foreach (var node in nodes) used.Add(node.GetValue("part")); int count = 0;
+            var byPart = new Dictionary<string, ConfigNode>(); foreach (var node in nodes) { string key = node.GetValue("part"); if (key != null) byPart[key] = node; }
             var packs = new PngPack.Queue();
             Bounds bounds = CraftBounds(parts);
             using (var cache = new SurfaceCache(parts))
             for (int viewIndex = 0; viewIndex < 4; viewIndex++)
             {
                 var viewFrame = LiveryFrame.Make(viewIndex, parts); string side = ViewNames[viewIndex].ToLowerInvariant();
+                var maskCut = Paint3D.Instance != null ? Paint3D.Instance.MaskCut(viewIndex, viewFrame) : null;
                 var shown = new List<Layer>(); foreach (var item in stacks[viewIndex]) shown.Add((Layer)Effective(item, viewIndex));
                 if (stacks[viewIndex].Count > 0)
                     foreach (var scanned in cache.ScanView(viewFrame)) yield return new WorkStep((viewIndex + .45f * scanned) / 4, "Reading the " + side + " surfaces", true);
                 var batches = new List<FitBatch>(); var pending = new List<Layer>();
+                var shownAt = new Dictionary<Layer, int>(); for (int i = 0; i < shown.Count; i++) if (!shownAt.ContainsKey(shown[i])) shownAt[shown[i]] = i;
                 void Collect(List<Layer> candidates, int order, bool detail)
                 {
-                    var groups = new Dictionary<string, FitBatch>(); var hosts = new Dictionary<Layer, Part>();
+                    var groups = new Dictionary<string, FitBatch>(); var hosts = new Dictionary<Layer, Part>(); var names = new Dictionary<Layer, string[]>();
+                    foreach (var item in candidates) if (!string.IsNullOrEmpty(item.partNames)) names[item] = item.partNames.Split(';');
                     foreach (var item in candidates)
                     {
                         if (string.IsNullOrEmpty(item.hostPart)) continue;
@@ -1153,13 +1172,13 @@ namespace LiveryStudio
                     }
                     foreach (var part in parts)
                     {
-                        if (LiveryMerge.IsLiveryPart(part) || (targetParts.Count > 0 && !targetParts.Contains(part.partInfo.name)) || PaintExcluded(part, parts)) continue;
+                        if (LiveryMerge.IsLiveryPart(part) || (targetParts.Count > 0 && !targetParts.Contains(part.partInfo.name)) || PaintExcluded(part, bounds)) continue;
                         var selected = candidates.FindAll(item => item.visible && item.opacity > 0 && item.canvas != null &&
                             (item.surface == 0 || item.surface == (IsWing(part) ? 2 : 1)) &&
-                            (string.IsNullOrEmpty(item.partNames) || Array.IndexOf(item.partNames.Split(';'), part.partInfo.name) >= 0) &&
+                            (string.IsNullOrEmpty(item.partNames) || Array.IndexOf(names[item], part.partInfo.name) >= 0) &&
                             (string.IsNullOrEmpty(item.hostPart) || hosts[item] == part));
                         if (selected.Count == 0) continue;
-                        string key = string.Join(",", selected.ConvertAll(item => shown.IndexOf(item).ToString()).ToArray());
+                        string key = string.Join(",", selected.ConvertAll(item => { int at; return (shownAt.TryGetValue(item, out at) ? at : -1).ToString(); }).ToArray());
                         FitBatch batch; if (!groups.TryGetValue(key, out batch)) { batch = new FitBatch { layers = selected, order = order, detail = detail }; groups[key] = batch; batches.Add(batch); }
                         batch.targets.Add(part);
                     }
@@ -1175,7 +1194,7 @@ namespace LiveryStudio
                 int groupNumber = 0;
                 foreach (var batch in batches)
                 {
-                    yield return new WorkStep((viewIndex + .45f + .55f * groupNumber++ / Math.Max(1, batches.Count)) / 4, "Cutting " + side + " decals (" + groupNumber + " of " + batches.Count + ", " + count + " so far)", true);
+                    yield return new WorkStep((viewIndex + .45f + .55f * groupNumber++ / Math.Max(1, batches.Count)) / 4, "Cutting " + side + " paint (" + groupNumber + " of " + batches.Count + ", " + count + " so far)", true);
                     Layer layer = batch.layers[0]; bool merged = batch.layers.Count > 1 || layer.opacity < 1;
                     // A crisp marking is ordinary studio paint at a finer resolution; only other detail layers are skin-depth decals.
                     bool skin = batch.detail && !layer.name.StartsWith(Paint3D.CrispName, StringComparison.Ordinal);
@@ -1184,18 +1203,18 @@ namespace LiveryStudio
                     bool sharedStudioSurface = studioPaint && StackedHide.Count == 0;
                     int width = 2, height = 2; foreach (var item in batch.layers) { width = Mathf.Max(width, item.canvas.width); height = Mathf.Max(height, item.canvas.height); }
                     Texture2D canvas = merged ? LiveryComposite.Render(batch.layers, width, height) : layer.canvas;
-                    var frame = LiveryFrame.Make(viewIndex, parts);
+                    var frame = viewFrame;
                     var splitClock = System.Diagnostics.Stopwatch.StartNew();
-                    var pieces = LiverySurface.Split(canvas, frame, batch.targets, merged ? 1 : layer.scale, merged ? Vector2.zero : layer.offset, merged ? 0 : layer.rotation, !merged && layer.mirror, !merged && !batch.detail && !studioPaint, !skin && targetParts.Count > 0, skin, cache: cache, resolution: batch.detail ? 1536 : 0, studioSurface: sharedStudioSurface); SplitSeconds += splitClock.Elapsed.TotalSeconds;
+                    var pieces = LiverySurface.Split(canvas, frame, batch.targets, merged ? 1 : layer.scale, merged ? Vector2.zero : layer.offset, merged ? 0 : layer.rotation, !merged && layer.mirror, !merged && !batch.detail && !studioPaint, !skin && targetParts.Count > 0, skin, cache: cache, resolution: batch.detail ? 1536 : 0, studioSurface: sharedStudioSurface, masked: maskCut); SplitSeconds += splitClock.Elapsed.TotalSeconds;
                     if (merged) Destroy(canvas);
                 foreach (var piece in pieces)
                 {
                     packs.Drain();
-                    while (packs.Pending >= PackBacklog) { yield return new WorkStep((viewIndex + .45f) / 4, "Packing " + side + " decals (" + count + " so far)", true); packs.Drain(); }
+                    while (packs.Pending >= PackBacklog) { yield return new WorkStep((viewIndex + .45f) / 4, "Packing " + side + " paint (" + count + " so far)", true); packs.Drain(); }
                     string partId; do { partId = LiveryMerge.PieceName + "_" + id++; } while (used.Contains(partId)); used.Add(partId);
                     var node = new ConfigNode("PART"); node.AddValue("part", partId); node.AddValue("partName", "Part"); node.AddValue("persistentId", id++);
                     string parentId = piece.parent.partInfo.name + "_" + piece.parent.craftID;
-                    ConfigNode parent = null; foreach (var candidate in nodes) if (candidate.GetValue("part") == parentId) parent = candidate;
+                    ConfigNode parent; byPart.TryGetValue(parentId, out parent);
                     if (parent == null) throw new InvalidDataException("Surface parent disappeared"); parent.AddValue("link", partId);
                     Vector3 relative = Quaternion.Inverse(piece.parent.transform.rotation) * (piece.position - piece.parent.transform.position);
                     node.AddValue("pos", ConfigNode.WriteVector(piece.position)); node.AddValue("rot", ConfigNode.WriteQuaternion(piece.rotation));
@@ -1212,8 +1231,8 @@ namespace LiveryStudio
                 }
                 }
             }
-            while (packs.Pending > 0) { yield return new WorkStep(.99f, "Packing the last decals", true); packs.Drain(); }
-            if (!preview) { status = "Fitted " + count + " editable decals."; Debug.Log("[LiveryPainter] " + status); }
+            while (packs.Pending > 0) { yield return new WorkStep(.99f, "Packing the last pieces", true); packs.Drain(); }
+            if (!preview) { status = "Fitted " + count + " paint pieces."; Debug.Log("[LiveryPainter] " + status); }
             done(craft);
         }
         static readonly int PackBacklog = Math.Max(16, Environment.ProcessorCount * 2); // pieces waiting on the worker threads (each holds its pixels)
@@ -1233,10 +1252,11 @@ namespace LiveryStudio
                     float d = Vector3.Distance(Normalize(part.transform.position, bounds), layer.hostPosition); if (d < distance) { host = part; distance = d; }
                 }
             }
+            Bounds craftBounds = exclusions.Count > 0 ? CraftBounds(parts) : default(Bounds);
             for (int i = 0; i < listed.Count; i++)
             {
                 var part = listed[i];
-                allowed[i] = (targetParts.Count == 0 || targetParts.Contains(part.partInfo.name)) && !PaintExcluded(part, parts)
+                allowed[i] = (targetParts.Count == 0 || targetParts.Contains(part.partInfo.name)) && !PaintExcluded(part, craftBounds)
                     && (layer.surface == 0 || layer.surface == (IsWing(part) ? 2 : 1))
                     && (string.IsNullOrEmpty(layer.partNames) || Array.IndexOf(layer.partNames.Split(';'), part.partInfo.name) >= 0)
                     && (string.IsNullOrEmpty(layer.hostPart) || part == host);
@@ -1280,7 +1300,7 @@ namespace LiveryStudio
             foreach (var step in BuildSteps(c => result = c)) yield return new WorkStep(.25f + .65f * step.Fraction, step.Label, true);
             string fitted = "Applied the livery."; Debug.Log("[Studio] apply: decals built after " + total.Elapsed.TotalSeconds.ToString("0.0") + " s (cutting " + SplitSeconds.ToString("0.0") + " s)");
             yield return WorkStep.Blocking(.92f, "Merging the paint");
-            { int merged = LiveryMerge.Merge(result); if (merged > 0) fitted = "Applied " + merged + " pieces as 1 merged part."; }
+            { int merged = LiveryMerge.Merge(result); if (merged > 0) fitted = "Applied " + merged + " paint pieces."; }
             yield return WorkStep.Blocking(.94f, "Loading the painted craft");
             string path = Path.Combine(folder, "applied-livery.craft"); result.Save(path); string sizeWarning = SizeWarning(path); ownReload = true; EditorLogic.LoadShipFromFile(path);
             reloadPending = true; refreshAt = Time.realtimeSinceStartup + 3;

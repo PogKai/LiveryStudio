@@ -9,13 +9,7 @@ namespace LiveryStudio
     // Shared helpers for paint: PNG and base64 handling, the mesh trim rules, and finish values. No part module and no dependencies outside KSP and Unity.
     public static class PaintKit
     {
-        public const int MinSize = 16, MaxSize = 1536, DefaultSize = 128;
-        // "part/mesh" keys (";"-separated) this decal must not project onto.
-
-
-
-
-
+        public const int MinSize = 16, MaxSize = 1536;
 
         // Paint material: specular intensity, gloss (shininess) and metallic tint of the decal; spec < 0 leaves the decal default.
         public static void ApplyPaintMaterial(Material m, float spec, float gloss, float metal, Color tint)
@@ -58,13 +52,14 @@ namespace LiveryStudio
 
         // Per-triangle exclusion mask for canopy glass and intake shock cones. The canopy frame is coloured with Bob Ross (TURD) paint instead of decals. Cached per mesh shape.
         static readonly Dictionary<string, bool[]> maskCache = new Dictionary<string, bool[]>();
-        public static bool[] CanopyMask(Mesh mesh, string meshName, string partName, float worldScale)
+        public static bool[] CanopyMask(Mesh mesh, string meshName, string partName, int[] tris = null)
         {
             if (mesh == null || !mesh.isReadable) return null;
-            worldScale = Mathf.Max(.0001f, worldScale); string key = partName + "/" + meshName + "/" + mesh.vertexCount + "/" + mesh.triangles.Length + "/" + worldScale.ToString("0.####"); bool[] mask;
+            if (tris == null) tris = mesh.triangles;
+            string key = partName + "/" + meshName + "/" + mesh.vertexCount + "/" + tris.Length; bool[] mask;
             if (maskCache.TryGetValue(key, out mask)) return mask;
-            var tris = mesh.triangles; var vertices = mesh.vertices; var uvs = mesh.uv; int n = tris.Length / 3; var glass = new bool[n]; var glassCentres = new List<Vector3>(); bool any = false;
-            for (int t = 0; t < n; t++) if (IsGlassTriangle(meshName, mesh, partName, vertices, uvs, tris, t * 3)) { glass[t] = true; any = true; glassCentres.Add((vertices[tris[t * 3]] + vertices[tris[t * 3 + 1]] + vertices[tris[t * 3 + 2]]) / 3); }
+            var vertices = mesh.vertices; var uvs = mesh.uv; int n = tris.Length / 3; var glass = new bool[n]; bool any = false;
+            for (int t = 0; t < n; t++) if (IsGlassTriangle(meshName, mesh, partName, vertices, uvs, tris, t * 3)) { glass[t] = true; any = true; }
             if (!any) { maskCache[key] = null; return null; }
             maskCache[key] = glass; return glass;
         }
@@ -77,12 +72,12 @@ namespace LiveryStudio
         };
 
         // The canopy triangles the studio masks by default on cockpits without a stock texture mask.
-        public static bool[] AutoCanopyMask(Mesh mesh, string meshName, string partName, float worldScale, out bool exact)
+        public static bool[] AutoCanopyMask(Mesh mesh, string meshName, string partName, out bool exact)
         {
             exact = false; if (mesh == null || !mesh.isReadable) return null;
             foreach (var known in WindowTriangles)
                 if (known.part == partName && known.mesh == meshName && known.vertices == mesh.vertexCount) { exact = known.exact; return KeepOffData.Read(known.bits, mesh.triangles.Length / 3); }
-            return CanopyMask(mesh, meshName, partName, worldScale);
+            return CanopyMask(mesh, meshName, partName);
         }
 
         // Per-triangle island label (the lowest triangle index of its connected piece, vertices welded by position). A hide key "part/mesh#N" hides island N only.
@@ -98,22 +93,25 @@ namespace LiveryStudio
             for (int t = 0; t < n; t++) { int root = find(tris[t * 3]); if (!lowest.ContainsKey(root)) lowest[root] = t; result[t] = lowest[root]; }
             islandCache[mesh] = result; return result;
         }
+        public static void ForgetIslands() { islandCache.Clear(); }
         // Hide rule for one mesh from the keys "part/mesh#island" (a connected piece) and "part/mesh@x,y,z,r" (a sphere in the mesh's local space); null when none apply.
         public static Func<int, Vector3, bool> HideRule(IEnumerable<string> keys, string meshKey, string instanceKey, Mesh mesh)
         {
             HashSet<int> islandIds = null; List<Vector4> spheres = null; bool[] listed = null;
+            string islandKey = meshKey + "#", namedKey = instanceKey + "~", sphereKey = instanceKey + "@"; int triangles = -1;
             foreach (var k in keys)
             {
-                if (k.StartsWith(meshKey + "#")) { int id; if (int.TryParse(k.Substring(meshKey.Length + 1), out id)) (islandIds ?? (islandIds = new HashSet<int>())).Add(id); }
-                else if (k.StartsWith(instanceKey + "~"))
+                if (k.StartsWith(islandKey)) { int id; if (int.TryParse(k.Substring(meshKey.Length + 1), out id)) (islandIds ?? (islandIds = new HashSet<int>())).Add(id); }
+                else if (k.StartsWith(namedKey))
                 {
                     // named triangles of one mesh: "vertexCount~bits"
                     var f = k.Substring(instanceKey.Length + 1).Split('~');
                     if (f.Length != 2 || mesh == null || f[0] != mesh.vertexCount.ToString()) continue;
-                    var bits = KeepOffData.Read(f[1], mesh.triangles.Length / 3); if (bits == null) continue;
+                    if (triangles < 0) triangles = mesh.triangles.Length / 3;
+                    var bits = KeepOffData.Read(f[1], triangles); if (bits == null) continue;
                     if (listed == null) listed = bits; else for (int i = 0; i < bits.Length; i++) listed[i] |= bits[i];
                 }
-                else if (k.StartsWith(instanceKey + "@"))
+                else if (k.StartsWith(sphereKey))
                 {
                     var f = k.Substring(instanceKey.Length + 1).Split(','); float x, y, z, r; var inv = System.Globalization.CultureInfo.InvariantCulture; const System.Globalization.NumberStyles ns = System.Globalization.NumberStyles.Float;
                     if (f.Length == 4 && float.TryParse(f[0], ns, inv, out x) && float.TryParse(f[1], ns, inv, out y) && float.TryParse(f[2], ns, inv, out z) && float.TryParse(f[3], ns, inv, out r)) (spheres ?? (spheres = new List<Vector4>())).Add(new Vector4(x, y, z, r));
@@ -132,7 +130,6 @@ namespace LiveryStudio
         // Spheres belong to one part instance (same part type, same mesh name elsewhere on the craft is unaffected).
         public static string InstanceKey(Part part, string meshName, uint savedPid = 0) { return MeshKey(part, meshName) + "!" + (savedPid != 0 ? savedPid : part == null ? 0u : part.persistentId); }
         public static string MeshKey(Part part, string meshName) { return (part == null || part.partInfo == null ? "" : part.partInfo.name) + "/" + meshName; }
-        static bool IsHidden(string hide, Part part, string meshName) { string key = MeshKey(part, meshName); foreach (var h in hide.Split(';')) if (h == key) return true; return false; }
 
         internal const string StudioSurfaceRule = "@studio-surface";
         // Paint applied since cockpits stopped being masked automatically; older paint keeps the built-in glass masks.
@@ -140,34 +137,34 @@ namespace LiveryStudio
         // Cockpit glass meshes follow the hide rules (the studio masks them by default) instead of always being skipped.
         internal const string GlassRulesRule = "@glass-rules";
 
-
-        // Same trim as TrimTarget on a plain mesh: returns a trimmed copy (or an empty one for hidden meshes), or null when the mesh needs no trimming.
+        // Returns a trimmed copy of the mesh (an empty one for a hidden mesh), or null when it needs no trimming.
         public static Mesh TrimMesh(Transform targetTf, Mesh sourceMesh, Transform decal, string liveryLayer, bool liveryFullSkin, int liveryOrder, string hide = "", uint savedParentPid = 0)
         {
             if (targetTf == null || sourceMesh == null) return null;
             var mesh = sourceMesh; if (!mesh.isReadable) return null;
-            var hideRule = string.IsNullOrEmpty(hide) ? null : HideRule(hide.Split(';'), MeshKey(targetTf.GetComponentInParent<Part>(), targetTf.name), InstanceKey(targetTf.GetComponentInParent<Part>(), targetTf.name, savedParentPid), mesh);
-            if (!string.IsNullOrEmpty(hide) && IsHidden(hide, targetTf.GetComponentInParent<Part>(), targetTf.name)) { var none = UnityEngine.Object.Instantiate(mesh); none.SetTriangles(new int[0], 0); return none; }
-            bool studioSurface = hide != null && Array.IndexOf(hide.Split(';'), StudioSurfaceRule) >= 0;
-            bool paintGlass = hide != null && Array.IndexOf(hide.Split(';'), PaintGlassRule) >= 0;
+            var owner = targetTf.GetComponentInParent<Part>(); string name = targetTf.name, ownerName = owner == null || owner.partInfo == null ? "" : owner.partInfo.name;
+            var rules = string.IsNullOrEmpty(hide) ? null : hide.Split(';');
+            var hideRule = rules == null ? null : HideRule(rules, MeshKey(owner, name), InstanceKey(owner, name, savedParentPid), mesh);
+            if (rules != null && Array.IndexOf(rules, MeshKey(owner, name)) >= 0) { var none = UnityEngine.Object.Instantiate(mesh); none.SetTriangles(new int[0], 0); return none; }
+            bool studioSurface = rules != null && Array.IndexOf(rules, StudioSurfaceRule) >= 0;
+            bool paintGlass = rules != null && Array.IndexOf(rules, PaintGlassRule) >= 0;
             var renderer = targetTf.GetComponent<Renderer>();
-            bool glassRules = hide != null && Array.IndexOf(hide.Split(';'), GlassRulesRule) >= 0;
-            if (studioSurface && renderer != null && Paint3D.GlassRenderer(renderer) && !(glassRules && Paint3D.CanopyRenderer(targetTf.GetComponentInParent<Part>(), renderer)))
+            bool glassRules = rules != null && Array.IndexOf(rules, GlassRulesRule) >= 0;
+            if (studioSurface && renderer != null && Paint3D.GlassRenderer(renderer) && !(glassRules && Paint3D.CanopyRenderer(owner, renderer)))
             {
                 var none = UnityEngine.Object.Instantiate(mesh);
                 none.SetTriangles(Array.Empty<int>(), 0);
                 return none;
             }
 
-            string name = targetTf.name; Func<Vector3, Vector2, bool> drop = null;
+            Func<Vector3, Vector2, bool> drop = null;
             if (name == "F104" && mesh.vertexCount == 1140) drop = (p, uv) => (uv.y < .26f && uv.x < .76f) || (uv.x > .5f && uv.x < .76f && uv.y < .42f);
-            else if (name == "body" && mesh.vertexCount == 854 && targetTf.GetComponentInParent<Part>()?.partInfo?.name == "fightercockpit") drop = (p, uv) => (uv.y < .76f && (uv.x > .70f || (uv.x > .61f && uv.y > .25f))) || (uv.x < .105f && uv.y > .27f && uv.y < .74f);
+            else if (name == "body" && mesh.vertexCount == 854 && ownerName == "fightercockpit") drop = (p, uv) => (uv.y < .76f && (uv.x > .70f || (uv.x > .61f && uv.y > .25f))) || (uv.x < .105f && uv.y > .27f && uv.y < .74f);
             else if (name == "ConeIntake" && mesh.vertexCount == 529) drop = (p, uv) => p.z < -.55f;
             if (paintGlass) drop = null;
             int view = Array.IndexOf(LiveryPainter.ViewNames, liveryLayer);
-            bool su57 = !paintGlass && name == "body" && mesh.vertexCount == 442 && targetTf.GetComponentInParent<Part>()?.partInfo?.name == "Type-57-Cockpit";
+            bool su57 = !paintGlass && name == "body" && mesh.vertexCount == 442 && ownerName == "Type-57-Cockpit";
             if (drop == null && view < 0 && !su57 && hideRule == null) return null;
-            var owner = targetTf.GetComponentInParent<Part>(); string ownerName = owner == null || owner.partInfo == null ? "" : owner.partInfo.name;
             bool curvedCap = !liveryFullSkin && (ownerName.StartsWith("proceduralTank") || ownerName == "MPR.Cockpit.F104");
             bool smoothBody = !studioSurface && liveryOrder >= 0 && !ownerName.StartsWith("B9.Aero.Wing.Procedural.") && ownerName != "straightslat";
             curvedCap |= smoothBody;
@@ -175,13 +172,13 @@ namespace LiveryStudio
             Vector3 normal = -decal.forward;
             Vector3 top = view == 0 ? normal : view == 1 ? -normal : decal.up;
             Vector3 right = view < 2 ? Vector3.Cross(top, decal.up).normalized : view == 2 ? normal : -normal;
-            var normalMatrix = targetTf.localToWorldMatrix.inverse.transpose;
-            var vertices = mesh.vertices; var uvs = mesh.uv; var normals = mesh.normals; var tris = mesh.triangles; var keep = new List<int>(tris.Length);
+            var toWorld = targetTf.localToWorldMatrix; var normalMatrix = toWorld.inverse.transpose;
+            var vertices = mesh.vertices; var uvs = mesh.uv; var normals = mesh.normals; var tris = mesh.triangles; var keep = new List<int>(tris.Length); bool hasUv = uvs.Length == vertices.Length;
             var misread = new HashSet<int>();
-            var ls = targetTf.lossyScale; var canopyMask = paintGlass ? null : CanopyMask(mesh, name, ownerName, (ls.x + ls.y + ls.z) / 3f);
+            var canopyMask = paintGlass ? null : CanopyMask(mesh, name, ownerName, tris);
             for (int i = 0; i < tris.Length; i += 3)
             {
-                Vector3 c = (vertices[tris[i]] + vertices[tris[i + 1]] + vertices[tris[i + 2]]) / 3; Vector2 t = (uvs[tris[i]] + uvs[tris[i + 1]] + uvs[tris[i + 2]]) / 3;
+                Vector3 c = (vertices[tris[i]] + vertices[tris[i + 1]] + vertices[tris[i + 2]]) / 3; Vector2 t = hasUv ? (uvs[tris[i]] + uvs[tris[i + 1]] + uvs[tris[i + 2]]) / 3 : Vector2.one;
                 // These disconnected native mesh islands are the Su-57 glass and frame.
                 int vertex = tris[i];
                 if (su57 && (vertex <= 30 || (vertex >= 86 && vertex <= 123) || (vertex >= 179 && vertex <= 317))) continue;
@@ -190,10 +187,9 @@ namespace LiveryStudio
                 if (drop != null && drop(c, t)) continue;
                 if (view >= 0 && studioSurface)
                 {
-                    var matrix = targetTf.localToWorldMatrix;
-                    var a = matrix.MultiplyPoint3x4(vertices[tris[i]]);
-                    var b = matrix.MultiplyPoint3x4(vertices[tris[i + 1]]);
-                    var d = matrix.MultiplyPoint3x4(vertices[tris[i + 2]]);
+                    var a = toWorld.MultiplyPoint3x4(vertices[tris[i]]);
+                    var b = toWorld.MultiplyPoint3x4(vertices[tris[i + 1]]);
+                    var d = toWorld.MultiplyPoint3x4(vertices[tris[i + 2]]);
                     var shadingNormal = normals.Length == vertices.Length
                         ? normalMatrix.MultiplyVector(normals[tris[i]] + normals[tris[i + 1]] + normals[tris[i + 2]])
                         : Vector3.zero;
@@ -205,7 +201,7 @@ namespace LiveryStudio
                     n = normalMatrix.MultiplyVector(n).normalized;
                     if (airfoil)
                     {
-                        Vector3 a = targetTf.localToWorldMatrix.MultiplyVector(vertices[tris[i + 1]] - vertices[tris[i]]), b = targetTf.localToWorldMatrix.MultiplyVector(vertices[tris[i + 2]] - vertices[tris[i]]);
+                        Vector3 a = toWorld.MultiplyVector(vertices[tris[i + 1]] - vertices[tris[i]]), b = toWorld.MultiplyVector(vertices[tris[i + 2]] - vertices[tris[i]]);
                         Vector3 geometric = Vector3.Cross(a, b).normalized; if (Vector3.Dot(geometric, n) < -.001f) geometric = -geometric;
                         // some tapered wing caps store normals far from their real slope, which would drop the whole face
                         bool wrong = Vector3.Dot(geometric, n) < .5f;
@@ -215,9 +211,8 @@ namespace LiveryStudio
                     if (view >= 2 && !airfoil && !curvedCap && (Vector3.Dot(n, top) > .52f || (liveryFullSkin && Vector3.Dot(n, top) < -.52f))) continue;
                     if (airfoil)
                     {
-                        float y = Vector3.Dot(n, top), x = .6f * Vector3.Dot(n, right); float[] facing = { y, -y, x, -x };
                         // Tapered fairings need the side canvas on their side-facing slopes.
-                        int best = 0; for (int k = 1; k < 4; k++) if (facing[k] > facing[best] + .0001f) best = k; if (best != view) continue;
+                        if (LiveryFrame.BestView(n, top, right) != view) continue;
                     }
                 }
                 keep.Add(tris[i]); keep.Add(tris[i + 1]); keep.Add(tris[i + 2]);

@@ -6,8 +6,8 @@ using UnityEngine.Profiling;
 
 namespace LiveryStudio
 {
-    // One part that carries every livery decal of a craft. Each stored piece is a decal (parent, local transform, scale, depth, picture)
-    // projected onto its parent's meshes exactly like a decal part, so the look is identical but the craft only gains this one part.
+    // Carries every livery decal of a craft, on its root part. Each stored piece is a decal (parent, local transform, scale, depth, picture)
+    // projected onto its parent's meshes. Every part has this module (PaintHost); parts without paint drop it.
     public class ModuleLiveryMaster : PartModule
     {
         sealed class Piece
@@ -18,7 +18,7 @@ namespace LiveryStudio
             public int order = -1; public string layer = "", preset = "", element = "", hide = ""; public bool fullSkin;
             public string data = "";
             // runtime
-            public Part parentPart; public GameObject root; public Material material; public Texture2D texture;
+            public Part parentPart; public GameObject root; public Material material; public Texture2D texture; public Picture picture;
             public Piece leader; public bool solid, batchMaterial; public readonly List<Baked> baked = new List<Baked>();
             public Shape shape; public readonly List<PaintTarget> targets = new List<PaintTarget>(); public readonly List<Mesh> meshes = new List<Mesh>();
             public Vector3 cullCentre; public float cullRadius; // bounding sphere, centre in parent space
@@ -39,21 +39,15 @@ namespace LiveryStudio
             }
         }
 
-        // Paint aimed at the same model mesh usually shares a conservative bounding box.
-        // Reuse its visibility result for every piece during this camera's submission pass.
+        // A baked mesh's local bounding box, tested against the camera's planes.
         sealed class TargetBounds
         {
             public readonly Bounds local;
-            ulong lastPass;
-            bool visible;
 
             public TargetBounds(Bounds local) { this.local = local; }
 
-            public bool IsVisible(Transform transform, Plane[] planes, ulong pass)
+            public bool IsVisible(Transform transform, Plane[] planes)
             {
-                if (lastPass == pass) return visible;
-                lastPass = pass;
-
                 var matrix = transform.localToWorldMatrix;
                 var centre = matrix.MultiplyPoint3x4(local.center);
                 var extents = local.extents;
@@ -63,13 +57,11 @@ namespace LiveryStudio
                     Mathf.Abs(matrix.m20) * extents.x + Mathf.Abs(matrix.m21) * extents.y + Mathf.Abs(matrix.m22) * extents.z);
                 var world = new Bounds(centre, worldExtents * 2);
                 world.Expand(.02f);
-                visible = testPlanes(planes, world);
-                return visible;
+                return testPlanes(planes, world);
             }
         }
 
         static readonly Plane[] renderPlanes = new Plane[6];
-        static ulong renderPass;
         // Both Unity versions expose these array overloads. Bind them explicitly so a
         // newer reference cannot pull the Span overloads into the .NET Framework build.
         static readonly Action<Matrix4x4, Plane[]> calculatePlanes =
@@ -87,7 +79,7 @@ namespace LiveryStudio
         sealed class Picture { public Texture2D texture; public int users; public bool soft; }
         static readonly Dictionary<string, Picture> pictures = new Dictionary<string, Picture>(StringComparer.Ordinal);
 
-        static Texture2D Acquire(string data)
+        static Picture Acquire(string data)
         {
             Picture shared; if (!pictures.TryGetValue(data, out shared)) shared = new Picture();
             if (shared.texture == null)
@@ -97,7 +89,7 @@ namespace LiveryStudio
                 if (OwnPaint.Active) { shared.soft = OwnPaint.SoftAlpha(texture); texture.Apply(false, true); }
                 texture.wrapMode = TextureWrapMode.Clamp; texture.filterMode = FilterMode.Bilinear; shared.texture = texture; pictures[data] = shared;
             }
-            shared.users++; return shared.texture;
+            shared.users++; return shared;
         }
 
         static void Release(string data)
@@ -120,7 +112,7 @@ namespace LiveryStudio
         }
 
         readonly List<Piece> pieces = new List<Piece>();
-        bool dirty = true, hooked; float rebuildAt;
+        bool dirty = true, hooked, started; float rebuildAt;
         IEnumerator<bool> job; float jobStarted; int jobDone;
         static readonly HashSet<ModuleLiveryMaster> building = new HashSet<ModuleLiveryMaster>();
         public static bool Building { get { building.RemoveWhere(m => m == null); return building.Count > 0; } }
@@ -131,11 +123,15 @@ namespace LiveryStudio
         // Paint saved by a newer version, held as read so saving doesn't lose it.
         ConfigNode unknown;
         public bool Unsupported { get { return unknown != null; } }
+        public bool Holds { get { return pieces.Count > 0 || broken.Count > 0 || unknown != null; } }
+        // Pieces that could not be read, written back unchanged.
+        readonly List<ConfigNode> broken = new List<ConfigNode>();
+        bool Legacy { get { return part.partInfo != null && part.partInfo.name == LiveryMerge.LegacyPartName; } }
         public string PresetName { get { foreach (var p in pieces) if (!string.IsNullOrEmpty(p.preset)) return p.preset; return ""; } }
 
         public override void OnLoad(ConfigNode node)
         {
-            job = null; building.Remove(this); Teardown(); pieces.Clear(); unknown = null;
+            job = null; building.Remove(this); Teardown(); pieces.Clear(); broken.Clear(); unknown = null;
             if (!PaintFormat.Reads(node))
             {
                 unknown = node.CreateCopy(); dirty = false;
@@ -145,21 +141,28 @@ namespace LiveryStudio
             }
             foreach (var n in node.GetNodes("PIECE"))
             {
-                var p = new Piece { parentId = n.GetValue("parent") ?? "", data = n.GetValue("data") ?? "", layer = n.GetValue("layer") ?? "", preset = n.GetValue("preset") ?? "", element = n.GetValue("element") ?? "", hide = n.GetValue("hide") ?? "" };
-                uint.TryParse(n.GetValue("parentPid"), out p.parentPid);
-                if (n.HasValue("pos")) p.pos = ConfigNode.ParseVector3(n.GetValue("pos"));
-                if (n.HasValue("rot")) p.rot = ConfigNode.ParseQuaternion(n.GetValue("rot"));
-                p.spec = F(n, "spec", -1); p.gloss = F(n, "gloss", .5f); p.metal = F(n, "metal", 0); p.tint = n.GetValue("tint") ?? "1,1,1"; p.scale = F(n, "scale", 1); p.depth = F(n, "depth", .1f); p.opacity = F(n, "opacity", 1); p.cutoff = F(n, "cutoff", 0); p.wear = F(n, "wear", 0);
-                int.TryParse(n.GetValue("order"), NumberStyles.Integer, CultureInfo.InvariantCulture, out p.order); if (!n.HasValue("order")) p.order = -1;
-                bool.TryParse(n.GetValue("fullSkin"), out p.fullSkin);
-                pieces.Add(p);
+                try { pieces.Add(ReadPiece(n)); }
+                catch (Exception e) { broken.Add(n.CreateCopy()); Debug.LogWarning("[LiveryMaster] kept an unreadable paint piece as it is: " + e.Message); }
             }
             dirty = true;
+        }
+
+        static Piece ReadPiece(ConfigNode n)
+        {
+            var p = new Piece { parentId = n.GetValue("parent") ?? "", data = n.GetValue("data") ?? "", layer = n.GetValue("layer") ?? "", preset = n.GetValue("preset") ?? "", element = n.GetValue("element") ?? "", hide = n.GetValue("hide") ?? "" };
+            uint.TryParse(n.GetValue("parentPid"), out p.parentPid);
+            if (n.HasValue("pos")) p.pos = ConfigNode.ParseVector3(n.GetValue("pos"));
+            if (n.HasValue("rot")) p.rot = ConfigNode.ParseQuaternion(n.GetValue("rot"));
+            p.spec = F(n, "spec", -1); p.gloss = F(n, "gloss", .5f); p.metal = F(n, "metal", 0); p.tint = n.GetValue("tint") ?? "1,1,1"; p.scale = F(n, "scale", 1); p.depth = F(n, "depth", .1f); p.opacity = F(n, "opacity", 1); p.cutoff = F(n, "cutoff", 0); p.wear = F(n, "wear", 0);
+            int.TryParse(n.GetValue("order"), NumberStyles.Integer, CultureInfo.InvariantCulture, out p.order); if (!n.HasValue("order")) p.order = -1;
+            bool.TryParse(n.GetValue("fullSkin"), out p.fullSkin);
+            return p;
         }
 
         public override void OnSave(ConfigNode node)
         {
             if (unknown != null) { PaintFormat.Keep(unknown, node); return; }
+            if (pieces.Count == 0 && broken.Count == 0) return;
             node.SetValue(PaintFormat.Key, PaintFormat.Current, true);
             foreach (var p in pieces)
             {
@@ -171,6 +174,7 @@ namespace LiveryStudio
                 n.AddValue("spec", p.spec); n.AddValue("gloss", p.gloss); n.AddValue("metal", p.metal); n.AddValue("tint", p.tint);
                 n.AddValue("data", p.data);
             }
+            foreach (var b in broken) node.AddNode(b.CreateCopy());
         }
 
         static float F(ConfigNode n, string key, float fallback)
@@ -180,8 +184,12 @@ namespace LiveryStudio
 
         public override void OnStart(StartState state)
         {
-            foreach (var r in part.FindModelComponents<Renderer>()) r.enabled = false;
-            foreach (var c in part.FindModelComponents<Collider>()) c.enabled = false;
+            if (Legacy)
+            {
+                foreach (var r in part.FindModelComponents<Renderer>()) r.enabled = false;
+                foreach (var c in part.FindModelComponents<Collider>()) c.enabled = false;
+            }
+            started = true; if (!Holds) return;
             Hook(true);
             dirty = true; rebuildAt = Time.realtimeSinceStartup + (HighLogic.LoadedSceneIsEditor ? .3f : 1.5f);
         }
@@ -192,16 +200,32 @@ namespace LiveryStudio
             if (on)
             {
                 Camera.onPreCull += Render;
-                GameEvents.onEditorShipModified.Add(OnShipModified); GameEvents.onVesselWasModified.Add(OnVesselModified);
+                GameEvents.onEditorShipModified.Add(OnShipModified); GameEvents.onVesselWasModified.Add(OnVesselModified); GameEvents.onEditorPartEvent.Add(OnPartEvent);
             }
             else
             {
                 Camera.onPreCull -= Render;
-                GameEvents.onEditorShipModified.Remove(OnShipModified); GameEvents.onVesselWasModified.Remove(OnVesselModified);
+                GameEvents.onEditorShipModified.Remove(OnShipModified); GameEvents.onVesselWasModified.Remove(OnVesselModified); GameEvents.onEditorPartEvent.Remove(OnPartEvent);
             }
         }
 
-        void OnShipModified(ShipConstruct ship) { dirty = true; rebuildAt = Time.realtimeSinceStartup + .4f; }
+        void OnShipModified(ShipConstruct ship) { dirty = true; rebuildAt = Time.realtimeSinceStartup + .4f; MoveToRoot(ship); }
+
+        // Re-rooting fires no ship-modified event.
+        void OnPartEvent(ConstructionEventType type, Part p) { if (type == ConstructionEventType.PartRootSelected && EditorLogic.fetch != null) MoveToRoot(EditorLogic.fetch.ship); }
+
+        // Paint follows the editor root, so re-rooting and then deleting the old root keeps it.
+        void MoveToRoot(ShipConstruct ship)
+        {
+            var root = EditorLogic.RootPart;
+            if (!HighLogic.LoadedSceneIsEditor || Legacy || unknown != null || !Holds || root == null || root == part || root.Modules == null || ship == null || !ship.parts.Contains(part)) return;
+            var target = root.Modules.GetModule<ModuleLiveryMaster>() ?? root.AddModule(typeof(ModuleLiveryMaster).Name, true) as ModuleLiveryMaster;
+            if (target == null || target == this || target.unknown != null) return;
+            var node = new ConfigNode("MODULE"); target.OnSave(node); OnSave(node);
+            target.OnLoad(node); target.started = true; target.Hook(true); target.rebuildAt = Time.realtimeSinceStartup + .3f;
+            Hook(false); job = null; building.Remove(this); Teardown(); pieces.Clear(); broken.Clear();
+            Debug.Log("[LiveryMaster] moved " + target.pieces.Count + " paint pieces to the new root " + root.partInfo.name);
+        }
         void OnVesselModified(Vessel v) { if (part != null && v == part.vessel) { dirty = true; rebuildAt = Time.realtimeSinceStartup + .5f; } }
 
         void OnDestroy()
@@ -211,7 +235,7 @@ namespace LiveryStudio
             Teardown();
         }
 
-        // Draws paint left on surviving parts after the master part is destroyed. It frees each piece with its part.
+        // Draws paint left on surviving parts after the part holding it is destroyed. It frees each piece with its part.
         sealed class Remains : MonoBehaviour
         {
             readonly List<Piece> kept = new List<Piece>();
@@ -237,13 +261,22 @@ namespace LiveryStudio
 
         void LateUpdate()
         {
-            if (unknown != null) return;
+            if (unknown != null || !started) return;
+            if (!Holds && job == null) { Drop(); return; }
+            if (!hooked) Hook(true);
             if (dirty && Time.realtimeSinceStartup >= rebuildAt) { dirty = false; job = Rebuild(); jobStarted = Time.realtimeSinceStartup; jobDone = 0; building.Add(this); }
             if (job == null) return;
             var slice = System.Diagnostics.Stopwatch.StartNew();
             try { while (slice.ElapsedMilliseconds < 40) if (!job.MoveNext()) { job = null; break; } }
             catch (Exception e) { Debug.LogError("[LiveryMaster] " + e); job = null; }
             if (job == null) building.Remove(this);
+        }
+
+        // A part without paint sheds the module, so craft files and saves carry it only where there is paint.
+        void Drop()
+        {
+            if (part == null || Legacy || part.Modules == null) return;
+            Hook(false); part.Modules.Remove(this); Destroy(this);
         }
 
         IList<Part> AllParts()
@@ -264,7 +297,7 @@ namespace LiveryStudio
         {
             ClearGeometry(p);
             if (p.material != null) Destroy(p.material); p.material = null;
-            if (!ReferenceEquals(p.texture, null)) Release(p.data); p.texture = null;
+            if (!ReferenceEquals(p.texture, null)) Release(p.data); p.texture = null; p.picture = null;
         }
 
         void Teardown() { foreach (var p in pieces) Dispose(p); }
@@ -284,10 +317,11 @@ namespace LiveryStudio
                 if (r.gameObject.activeInHierarchy && r.sharedMaterial != null && OwnPaint.Eligible(r)) yield return r;
         }
 
-        static Shape ShapeOf(Part parent)
+        static readonly List<Vector3> shapeVertices = new List<Vector3>();
+        static Shape ShapeOf(Part parent, List<MeshRenderer> renderers)
         {
             var shape = new Shape(); bool editor = HighLogic.LoadedSceneIsEditor;
-            foreach (var r in PaintableRenderers(parent))
+            foreach (var r in renderers)
             {
                 var filter = r.GetComponent<MeshFilter>(); var mesh = filter == null ? null : filter.sharedMesh; if (mesh == null) continue;
                 shape.ids.Add(r.GetInstanceID()); shape.ids.Add(mesh.GetInstanceID()); shape.ids.Add(mesh.vertexCount);
@@ -296,8 +330,8 @@ namespace LiveryStudio
                 for (int i = 0; i < 12; i++) shape.values.Add(local[i % 3, i / 3]);
                 var b = mesh.bounds; shape.values.Add(b.center.x); shape.values.Add(b.center.y); shape.values.Add(b.center.z); shape.values.Add(b.size.x); shape.values.Add(b.size.y); shape.values.Add(b.size.z);
                 if (!mesh.isReadable) continue;
-                var v = mesh.vertices; double sum = 0; for (int i = 0; i < v.Length; i++) sum += (v[i].x + 3 * v[i].y + 7 * v[i].z) * (i % 13 + 1);
-                shape.values.Add((float)(sum / Mathf.Max(1, v.Length))); // catches in-place edits such as procedural wings
+                var v = shapeVertices; mesh.GetVertices(v); double sum = 0; for (int i = 0; i < v.Count; i++) { var q = v[i]; sum += (q.x + 3 * q.y + 7 * q.z) * (i % 13 + 1); }
+                shape.values.Add((float)(sum / Mathf.Max(1, v.Count))); // catches in-place edits such as procedural wings
             }
             return shape;
         }
@@ -327,7 +361,7 @@ namespace LiveryStudio
             var byPid = new Dictionary<uint, Part>(); var byId = new Dictionary<string, Part>();
             foreach (var c in AllParts())
             {
-                if (c == null || c == part || c.partInfo == null) continue;
+                if (c == null || c.partInfo == null) continue;
                 byPid[c.persistentId] = c; byId[c.partInfo.name + "_" + c.craftID] = c;
             }
             if (!OwnPaint.Active) { Debug.LogError("[LiveryMaster] the paint shader bundle is missing or unsupported: livery paint is not drawn"); yield break; }
@@ -351,12 +385,23 @@ namespace LiveryStudio
             foreach (var pair in parents)
             {
                 yield return true;
-                var parent = pair.Key; var list = pair.Value; var shape = ShapeOf(parent);
-                bool same = true; foreach (var p in list) if (p.root == null || p.parentPart != parent || !shape.Matches(p.shape)) { same = false; break; }
-                if (same) { kept += list.Count; continue; }
-                foreach (var p in list) ClearGeometry(p);
-                foreach (var p in list) { if (BuildOwn(p, parent)) { p.shape = shape; built++; } else lost++; }
-                BatchSolids(list);
+                var parent = pair.Key; var list = pair.Value; int builtBefore = built, lostBefore = lost;
+                try
+                {
+                    var renderers = new List<MeshRenderer>(PaintableRenderers(parent)); var shape = ShapeOf(parent, renderers);
+                    bool same = true; foreach (var p in list) if (p.root == null || p.parentPart != parent || !shape.Matches(p.shape)) { same = false; break; }
+                    if (same) { kept += list.Count; continue; }
+                    foreach (var p in list) ClearGeometry(p);
+                    foreach (var p in list) { if (BuildOwn(p, parent, renderers)) { p.shape = shape; built++; } else lost++; }
+                    BatchSolids(list);
+                }
+                catch (Exception e)
+                {
+                    // one part's failure must not stop the paint of the others
+                    Debug.LogError("[LiveryMaster] paint on " + parent.name + " failed: " + e);
+                    foreach (var p in list) ClearGeometry(p);
+                    built = builtBefore; lost = lostBefore + list.Count;
+                }
             }
             int draws = 0; foreach (var p in pieces) draws += p.targets.Count;
             Debug.Log("[OwnPaint] " + OwnPaint.Stats());
@@ -413,10 +458,10 @@ namespace LiveryStudio
         }
 
         // Bakes a piece into meshes with projected UVs, to be drawn with our shader.
-        bool BuildOwn(Piece p, Part parent)
+        bool BuildOwn(Piece p, Part parent, List<MeshRenderer> renderers)
         {
-            if (ReferenceEquals(p.texture, null)) { p.texture = Acquire(p.data); if (ReferenceEquals(p.texture, null)) return false; }
-            bool solid = p.opacity >= .999f && !(pictures.TryGetValue(p.data, out Picture own) && own.soft);
+            if (ReferenceEquals(p.texture, null)) { p.picture = Acquire(p.data); if (p.picture == null) return false; p.texture = p.picture.texture; }
+            bool solid = p.opacity >= .999f && !(p.picture != null && p.picture.soft);
             p.solid = solid && OwnPaint.CanBatch;
             if (!p.solid && p.material == null) p.material = OwnPaint.NewMaterial(p.texture, p.opacity, p.cutoff, p.fullSkin, p.spec, p.gloss, p.metal, PaintKit.ParseTint(p.tint), p.order, solid);
             p.parentPart = parent;
@@ -432,7 +477,7 @@ namespace LiveryStudio
             var box = new Bounds(frame.position, Vector3.zero);
             for (int i = 0; i < 8; i++) box.Encapsulate(frame.TransformPoint(new Vector3(((i & 1) - .5f) * width, (((i >> 1) & 1) - .5f) * height, (((i >> 2) & 1) - .5f) * reach)));
             box.Expand(.02f);
-            foreach (var r in PaintableRenderers(parent))
+            foreach (var r in renderers)
             {
                 if (!box.Intersects(r.bounds)) continue;
                 var filter = r.GetComponent<MeshFilter>(); var mesh = filter == null ? null : filter.sharedMesh; if (mesh == null) continue;
@@ -447,8 +492,6 @@ namespace LiveryStudio
             return true;
         }
 
-
-        // Drops triangles wholly outside the picture's rectangle, which draw nothing. False when none are left.
         // Smallest |cos| between a face and the projection direction that still gets paint (0.25 = within about 75 degrees).
         const float SteepLimit = .25f;
 
@@ -456,29 +499,42 @@ namespace LiveryStudio
         void Render(Camera camera) { if (part != null) Draw(pieces, camera); }
 
 
+        // A camera's name is read once: each read allocates a string.
+        const int EffectsCamera = 1, RadarNamed = 2;
+        static readonly Dictionary<int, int> cameraKinds = new Dictionary<int, int>();
+        static int CameraKind(Camera camera)
+        {
+            int id = camera.GetInstanceID(), kind;
+            if (cameraKinds.TryGetValue(id, out kind)) return kind;
+            if (cameraKinds.Count >= 256) cameraKinds.Clear();
+            string name = camera.name;
+            kind = name.StartsWith("AtmoFxCamera", System.StringComparison.Ordinal) ? EffectsCamera : name == "RadarCamera" ? RadarNamed : 0;
+            cameraKinds[id] = kind; return kind;
+        }
+
         static void Draw(List<Piece> list, Camera camera)
         {
-            if (BdArmoryRadar.IsSampling(camera)) return;
-            if ((camera.cullingMask & 1) == 0) return; // decals are on layer 0
-            if (camera.name.StartsWith("AtmoFxCamera", System.StringComparison.Ordinal)) return; // the effects camera redraws the whole vessel; paint is not needed there
+            if ((camera.cullingMask & 1) == 0) return; // paint is drawn on layer 0
+            int kind = CameraKind(camera);
+            if (kind == EffectsCamera) return; // the effects camera redraws the whole vessel; paint is not needed there
+            if (kind == RadarNamed && BdArmoryRadar.IsSampling(camera)) return;
             bool cull = calculatePlanes != null && testPlanes != null && !camera.stereoEnabled;
-            ulong pass = ++renderPass;
             if (cull) calculatePlanes(camera.cullingMatrix, renderPlanes);
             float size = PaintCull.Scale(camera); Vector3 eye = camera.transform.position; Vessel active = size > 0f ? FlightGlobals.ActiveVessel : null;
 
-            Profiler.BeginSample("LiveryStudio.MergedPaint");
+            Profiler.BeginSample("LiveryStudio.Paint");
             try
             {
                 foreach (var p in list)
                 {
                     if (p.material == null || p.parentPart == null) continue;
-                    if (size > 0f && PaintCull.TooSmall(size, eye, p.parentPart.transform.TransformPoint(p.cullCentre), p.cullRadius, p.Detail, p.parentPart, active)) continue;
+                    if (size > 0f && p.cullRadius > 0f && (active == null || p.parentPart.vessel != active) && PaintCull.Culls(p.Detail) && PaintCull.TooSmall(size, eye, p.parentPart.transform.TransformPoint(p.cullCentre), p.cullRadius, p.Detail, p.parentPart, active)) continue;
                     for (int i = p.targets.Count - 1; i >= 0; i--)
                     {
                         var target = p.targets[i];
                         var transform = target.transform;
                         if (transform == null) { p.targets.RemoveAt(i); continue; }
-                        if (cull && !target.bounds.IsVisible(transform, renderPlanes, pass)) continue;
+                        if (cull && !target.bounds.IsVisible(transform, renderPlanes)) continue;
                         Graphics.DrawMesh(target.mesh, transform.localToWorldMatrix, p.material, 0, camera, 0, p.parentPart.mpb, false, true);
                     }
                 }

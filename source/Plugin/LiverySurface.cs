@@ -82,20 +82,6 @@ namespace LiveryStudio
             var normal = Vector3.Cross(b - a, c - a).normalized;
             return Vector3.Dot(normal, shadingNormal) < 0 ? -normal : normal;
         }
-        public bool Hit(float u, float v, HashSet<Part> allowed, SurfaceProxies proxies, out RaycastHit best, out Part owner)
-        {
-            Ray ray = new Ray(Point(u, v) + normal * reach, -normal);
-            var hits = Physics.RaycastAll(ray, reach * 2, 1 << SurfaceProxies.Layer, QueryTriggerInteraction.Collide);
-            float distance = float.MaxValue; best = default(RaycastHit); owner = null;
-            foreach (var hit in hits)
-            {
-                Part part; if (!proxies.Owner.TryGetValue(hit.collider, out part)) continue;
-                if (!allowed.Contains(part) || hit.distance >= distance) continue;
-                if (Vector3.Dot(hit.normal, normal) < .15f || (view < 4 && BestView(hit.normal) != view)) continue;
-                best = hit; owner = part; distance = hit.distance;
-            }
-            return owner != null;
-        }
         // The first surface under the point, whichever way it faces.
         public bool AnyHit(float u, float v, SurfaceProxies proxies, out RaycastHit best)
         {
@@ -176,6 +162,7 @@ namespace LiveryStudio
         public struct Candidate { public Part Owner; public RaycastHit Hit; }
         readonly SurfaceProxies proxies;
         readonly Candidate[][][] views = new Candidate[5][][];
+        readonly Dictionary<(int, int, int), KeyValuePair<bool[], int>> footprints = new Dictionary<(int, int, int), KeyValuePair<bool[], int>>();
         public readonly Dictionary<long, bool> Facing = new Dictionary<long, bool>();
         public SurfaceCache(IList<Part> parts) { proxies = new SurfaceProxies(parts); }
         public SurfaceProxies Proxies { get { return proxies; } }
@@ -206,13 +193,16 @@ namespace LiveryStudio
             return false;
         }
         // True where a scanned surface under the cell belongs to the part (grown by `grow` cells), so a piece skips air and neighbours.
-        public bool[] Footprint(int view, Part part, int grow, out int cells, Vector3 toViewer = default(Vector3), float minFacing = 0f)
+        // The result is shared between callers and must not be changed.
+        public bool[] Footprint(int view, Part part, int grow, out int cells)
         {
+            var key = (view, part.GetInstanceID(), grow); KeyValuePair<bool[], int> known;
+            if (footprints.TryGetValue(key, out known)) { cells = known.Value; return known.Key; }
             var own = new bool[Scan * Scan]; cells = 0; var scanned = views[view];
             for (int c = 0; c < own.Length; c++)
             {
                 var list = scanned[c]; if (list == null) continue;
-                for (int i = 0; i < list.Length; i++) if (list[i].Owner == part && (minFacing <= 0f || Vector3.Dot(list[i].Hit.normal, toViewer) >= minFacing)) { own[c] = true; break; }
+                for (int i = 0; i < list.Length; i++) if (list[i].Owner == part) { own[c] = true; break; }
             }
             var grown = new bool[own.Length];
             for (int y = 0; y < Scan; y++) for (int x = 0; x < Scan; x++)
@@ -225,6 +215,7 @@ namespace LiveryStudio
                 }
             }
             for (int c = 0; c < grown.Length; c++) if (grown[c]) cells++;
+            footprints[key] = new KeyValuePair<bool[], int>(grown, cells);
             return grown;
         }
         public void Dispose() { proxies.Dispose(); }
@@ -311,7 +302,7 @@ namespace LiveryStudio
         const float BaseFactor = 1.25f, DetailFactor = 1.25f;
 
 
-        public static List<LiveryPiece> Split(Texture2D canvas, LiveryFrame frame, IList<Part> parts, float scale, Vector2 offset, float rotation, bool mirror, bool binaryAlpha = true, bool fullPart = false, bool skinOnly = false, int resolution = 0, SurfaceCache cache = null, bool studioSurface = false)
+        public static List<LiveryPiece> Split(Texture2D canvas, LiveryFrame frame, IList<Part> parts, float scale, Vector2 offset, float rotation, bool mirror, bool binaryAlpha = true, bool fullPart = false, bool skinOnly = false, int resolution = 0, SurfaceCache cache = null, bool studioSurface = false, Func<float, float, bool> masked = null)
         {
             const int scan = SurfaceCache.Scan;
             bool ownCache = cache == null; if (ownCache) cache = new SurfaceCache(parts);
@@ -326,6 +317,7 @@ namespace LiveryStudio
             Color32[] source = canvas.GetPixels32(); int sw = canvas.width, sh = canvas.height; float cos = Mathf.Cos(angle), sin = Mathf.Sin(angle);
             Func<float, float, Color32> sample = (u, v) =>
             {
+                if (masked != null && masked(u, v)) return new Color32(0, 0, 0, 0);
                 float x = u - .5f - offset.x, y = v - .5f - offset.y;
                 float a = (x * cos + y * sin) / scale + .5f;
                 float b = (-x * sin + y * cos) / scale + .5f;
@@ -419,7 +411,7 @@ namespace LiveryStudio
                 int outW, outH; float texel; PieceSize.Fit(spanX, spanY, density, cap, true, out outW, out outH, out texel);
                 float side = outH * texel, sideX = outW * texel;
                 // Paint only where this part's surface can be: the rest of the square is air or another part's own piece.
-                int footCells; bool[] foot = cache.Footprint(frame.view, region.part, 4, out footCells, frame.normal, 0f);
+                int footCells; bool[] foot = cache.Footprint(frame.view, region.part, 4, out footCells);
                 if (footCells < 24) foot = null;
                 var pixels = new Color32[outW * outH]; int visible = 0; float centreU = u, centreV = v, spanW = sideX, spanH = side, frameW = frame.width, frameH = frame.height;
                 Parallel.For(0, outH, y =>

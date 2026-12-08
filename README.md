@@ -67,7 +67,8 @@ KSP 1.12.x · no dependencies · to upgrade, copy the new folder over the old on
 
 * **A painted craft:** send the `.craft` file by itself. Whoever opens it needs Livery Studio, but not your livery or your original pictures
 * **An editable livery:** use **File > Export livery to ZIP...**; the other player uses **File > Import livery ZIP...**. The ZIP can include the fonts it needs
-* **Luna Multiplayer:** every player needs Livery Studio, and the server must allow the part `liverystudio-paint`. LMP 0.29.2 does not sync craft over 10,240,000 bytes; Livery Studio warns when a painted craft gets close
+* **Luna Multiplayer:** players without Livery Studio see painted craft unpainted. Crafts and saves from 1.0.1 or older still carry the part `liverystudio-paint`: open them once with 1.0.2 to convert them, or allow that part on the server. LMP 0.29.2 does not sync craft over 10,240,000 bytes; Livery Studio warns when a painted craft gets close
+* **Going back to 1.0.1:** 1.0.1 cannot read paint saved by 1.0.2. Opening such a craft or save in 1.0.1 shows it unpainted, and saving it there removes the paint. Keep a copy before downgrading.
 
 <br>
 

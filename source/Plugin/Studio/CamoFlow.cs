@@ -16,13 +16,15 @@ namespace LiveryStudio
                 readonly SurfaceFeatures shape; readonly int seed;
                 readonly float width, length, sweep, warp;
                 readonly float[] thresholds;
+                const float BodyShare = .065f, BodyStretch = 1.25f;
 
                 public FlowDomain(float[] samples, SurfaceFeatures shape, float shift, float size, int seed, float[] shares)
                 {
                     this.shape = shape; this.seed = seed;
                     var rng = new PatternRandom(seed);
                     float span = shape.Span, body = shape.Length, dia = shape.Diameter;
-                    float baseWidth = shape.Wings ? Math.Min(Math.Min(1.05f * shape.BandWidth, .14f * span), Math.Min(.15f * body, 1.4f * dia)) : Math.Min(.8f * dia, .15f * body);
+                    // Capped by body length so long crafts are not covered by a few blocks (design-notes "Flow size").
+                    float baseWidth = Math.Min(BodyShare * body, shape.Wings ? Math.Min(Math.Min(1.05f * shape.BandWidth, .14f * span), 1.4f * dia) : .8f * dia);
                     width = Math.Max(.2f, baseWidth * Clamp(size, .4f, 2.5f));
                     length = width * rng.Next(1.7f, 2.1f);
                     sweep = shape.Wings ? .65f : 0;
@@ -54,7 +56,8 @@ namespace LiveryStudio
                     float u = x - shape.Center, h = y - shape.CenterHeight, t = z - shape.Root;
                     float wing = shape.Wings ? Math.Min(1, Math.Max(0, (Math.Abs(u) - shape.Diameter * .5f) / Math.Max(.1f, shape.BandWidth))) : 0;
                     float turn = wing * Math.Abs(u) * (sweep + .12f * (Noise(u / shape.Span * 3, 0, t / shape.Length * 3, seed + 61) - .5f) * 2);
-                    float wl = width * (1 - .22f * wing), ll = length * (1 - .22f * wing);
+                    // Shorter stretch on the fuselage, so a long body breaks into patches instead of one band.
+                    float wl = width * (1 - .22f * wing), ll = width * BodyStretch + (length * .78f - width * BodyStretch) * wing;
                     float a = u + width * (.6f + .35f * wing) * (Noise(u / (width * 2), h / width, t / (length * 2), seed + 3) - .5f) * 2
                         + width * .35f * (Noise(t / (width * 2), h / width, u / (width * 4), seed + 73) - .5f) * 2;
                     float b = t + turn + length * .45f * (Noise(u / (width * 2), h / width, t / (length * 2), seed + 9) - .5f) * 2;
