@@ -40,7 +40,7 @@ namespace LiveryStudio
         void ClickedUnpainted(Vector2 normalised)
         {
             Clone clone; int triangle; if (!RawHit(normalised, out clone, out triangle)) return;
-            if (tool == Tool.FillPart && turdFill && clone.refused) { TurdFill(new List<Part> { clone.part }); Touch(); return; }
+            if (tool == Tool.FillPart && turdFill) { TurdFill(new List<Part> { clone.part }); Touch(); return; }
             string title = clone.part.partInfo.title;
             if (clone.refused) status = title + (LiveryPainter.NeverPainted(clone.part) ? " takes no paint: Apply never paints landing gear, weapons, rails or flight computers." : " is not one of the parts this livery paints.");
             else if (clone.hidden != null && clone.hidden.Contains(triangle)) status = "This face of " + title + " is hidden behind other parts in its view, so Apply cannot paint it.";

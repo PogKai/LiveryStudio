@@ -133,7 +133,8 @@ namespace LiveryStudio
             BoundsInView(o, v, out int a, out int b, out int c, out int d);
             item.x0 = Mathf.Clamp(a - 4, 0, cw[v] - 1); item.y0 = Mathf.Clamp(b - 4, 0, ch[v] - 1);
             item.x1 = Mathf.Clamp(c + 4, 0, cw[v] - 1); item.y1 = Mathf.Clamp(d + 4, 0, ch[v] - 1);
-            foreach (var layer in SmallLayers(o, gain, v, painter, scratch, scratchMaterials))
+            var seen = FrontOnly(o, v) ? new HashSet<int>() : null; // the parts Apply would paint
+            foreach (var layer in SmallLayers(o, gain, v, painter, scratch, scratchMaterials, seen))
             {
                 item.pictures++; item.owned.Add(layer.canvas);
                 var allowed = painter.AllowedParts(layer, partIndex);
@@ -141,7 +142,7 @@ namespace LiveryStudio
                 Material material = null;
                 foreach (var clone in cloneOrder)
                 {
-                    if (!clone.paintable || clone.skin == null || !allowed[clone.partId - 1]) continue;
+                    if (!clone.paintable || clone.skin == null || !allowed[clone.partId - 1] || (seen != null && !seen.Contains(clone.partId))) continue;
                     var mesh = CropMesh(clone, v, corner, layer.scale, cache); if (mesh == null) continue;
                     if (material == null)
                     {

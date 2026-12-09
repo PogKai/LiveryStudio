@@ -12,6 +12,7 @@ namespace LiveryStudio
         public uint hostId;
         public Vector3 hostPosition;
         public bool detail;
+        public bool frontOnly; // covered wings and fins do not share this layer's side paint
         public Texture2D canvas;
         public float scale = 1, rotation, opacity = 1;
         // The studio's move, resize and turn of this picture; the stored picture itself is not changed.

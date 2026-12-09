@@ -162,6 +162,12 @@ namespace LiveryStudio
         public override void OnSave(ConfigNode node)
         {
             if (unknown != null) { PaintFormat.Keep(unknown, node); return; }
+            if (HighLogic.LoadedSceneIsFlight && !Leaving)
+            {
+                Rehome();
+                // docking can renumber a part, so a built piece saves the ids its part has now
+                foreach (var p in pieces) if (p.parentPart != null && p.parentPart.partInfo != null) { p.parentPid = p.parentPart.persistentId; p.parentId = p.parentPart.partInfo.name + "_" + p.parentPart.craftID; }
+            }
             if (pieces.Count == 0 && broken.Count == 0) return;
             node.SetValue(PaintFormat.Key, PaintFormat.Current, true);
             foreach (var p in pieces)
@@ -226,16 +232,80 @@ namespace LiveryStudio
             Hook(false); job = null; building.Remove(this); Teardown(); pieces.Clear(); broken.Clear();
             Debug.Log("[LiveryMaster] moved " + target.pieces.Count + " paint pieces to the new root " + root.partInfo.name);
         }
-        void OnVesselModified(Vessel v) { if (part != null && v == part.vessel) { dirty = true; rebuildAt = Time.realtimeSinceStartup + .5f; } }
+        void OnVesselModified(Vessel v) { rehomeAt = 0; if (part != null && v == part.vessel) { dirty = true; rebuildAt = Time.realtimeSinceStartup + .5f; } }
+
+        // ---- flight: paint follows its parts (design-notes "Paint follows its parts in flight") ----
+        // Set while a scene is being left, when every part is destroyed anyway.
+        internal static bool Leaving;
+        float rehomeAt;
+
+        // Hands every piece whose part now belongs to another vessel, or to a vessel with another root, to the paint module on that root.
+        void Rehome()
+        {
+            rehomeAt = Time.realtimeSinceStartup + 1f;
+            if (unknown != null || pieces.Count == 0) return;
+            DropDestroyed();
+            var sent = SendHome(pieces, part);
+            if (sent != null) pieces.RemoveAll(sent.Contains);
+        }
+
+        // Paint on a part that was destroyed goes with it, so saves do not carry it for ever.
+        void DropDestroyed()
+        {
+            for (int i = pieces.Count - 1; i >= 0; i--)
+            {
+                var p = pieces[i]; if (ReferenceEquals(p.parentPart, null) || p.parentPart != null) continue;
+                Dispose(p); pieces.RemoveAt(i);
+            }
+        }
+
+        // Built pieces keep their geometry: it hangs from the part they paint.
+        static HashSet<Piece> SendHome(List<Piece> from, Part holder)
+        {
+            Dictionary<Part, List<Piece>> moves = null; HashSet<string> own = null;
+            foreach (var p in from)
+            {
+                Part parent = p.parentPart;
+                if (parent == null && p.parentPid != 0)
+                {
+                    // A piece not built yet stays if its part is on this vessel. KSP renumbers a craft launched twice, so the saved number may be another vessel's.
+                    if (own == null) { own = new HashSet<string>(); if (holder != null && holder.vessel != null) foreach (var c in holder.vessel.parts) if (c != null && c.partInfo != null) { own.Add(c.persistentId.ToString()); own.Add(c.partInfo.name + "_" + c.craftID); } }
+                    if (own.Contains(p.parentPid.ToString()) || own.Contains(p.parentId)) continue;
+                    if (!FlightGlobals.FindLoadedPart(p.parentPid, out parent) || parent == null || parent.partInfo == null || parent.partInfo.name + "_" + parent.craftID != p.parentId) continue;
+                }
+                if (parent == null || parent.vessel == null || !parent.vessel.loaded) continue;
+                Part home = parent.vessel.rootPart;
+                if (home == null || ReferenceEquals(home, holder) || home.Modules == null || home.State == PartStates.DEAD) continue;
+                if (moves == null) moves = new Dictionary<Part, List<Piece>>();
+                if (!moves.TryGetValue(home, out List<Piece> list)) moves[home] = list = new List<Piece>();
+                list.Add(p);
+            }
+            if (moves == null) return null;
+            var sent = new HashSet<Piece>();
+            foreach (var move in moves)
+            {
+                var target = move.Key.Modules.GetModule<ModuleLiveryMaster>() ?? move.Key.AddModule(typeof(ModuleLiveryMaster).Name, true) as ModuleLiveryMaster;
+                if (target == null || target.unknown != null) continue;
+                target.pieces.AddRange(move.Value); foreach (var p in move.Value) sent.Add(p);
+                target.started = true; target.enabled = true; target.Hook(true); target.dirty = true; target.rebuildAt = Time.realtimeSinceStartup + .5f;
+                Debug.Log("[LiveryMaster] " + move.Value.Count + " paint pieces now belong to " + move.Key.vessel.vesselName + " (root " + (move.Key.partInfo == null ? "?" : move.Key.partInfo.name) + ")");
+            }
+            return sent;
+        }
 
         void OnDestroy()
         {
             Hook(false); job = null; building.Remove(this);
-            if (HighLogic.LoadedSceneIsFlight) Remains.Keep(pieces);
+            if (HighLogic.LoadedSceneIsFlight && !Leaving)
+            {
+                try { var sent = unknown == null && pieces.Count > 0 ? SendHome(pieces, part) : null; if (sent != null) pieces.RemoveAll(sent.Contains); }
+                catch (Exception e) { Debug.LogError("[LiveryMaster] " + e); }
+                Remains.Keep(pieces);
+            }
             Teardown();
         }
 
-        // Draws paint left on surviving parts after the part holding it is destroyed. It frees each piece with its part.
+        // Draws paint left on surviving parts after the part holding it is destroyed, until their vessel has a root to hold it. It frees each piece with its part.
         sealed class Remains : MonoBehaviour
         {
             readonly List<Piece> kept = new List<Piece>();
@@ -254,6 +324,7 @@ namespace LiveryStudio
             void LateUpdate()
             {
                 for (int i = kept.Count - 1; i >= 0; i--) if (kept[i].parentPart == null) { Dispose(kept[i]); kept.RemoveAt(i); }
+                if (!Leaving && kept.Count > 0) { var sent = SendHome(kept, null); if (sent != null) kept.RemoveAll(sent.Contains); }
                 if (kept.Count == 0) Destroy(gameObject);
             }
             void OnDestroy() { foreach (var p in kept) Dispose(p); kept.Clear(); }
@@ -264,6 +335,7 @@ namespace LiveryStudio
             if (unknown != null || !started) return;
             if (!Holds && job == null) { Drop(); return; }
             if (!hooked) Hook(true);
+            if (HighLogic.LoadedSceneIsFlight && !Leaving && Time.realtimeSinceStartup >= rehomeAt) { Rehome(); if (!Holds && job == null) { Drop(); return; } }
             if (dirty && Time.realtimeSinceStartup >= rebuildAt) { dirty = false; job = Rebuild(); jobStarted = Time.realtimeSinceStartup; jobDone = 0; building.Add(this); }
             if (job == null) return;
             var slice = System.Diagnostics.Stopwatch.StartNew();
@@ -273,6 +345,7 @@ namespace LiveryStudio
         }
 
         // A part without paint sheds the module, so craft files and saves carry it only where there is paint.
+        internal void DropIfEmpty() { if (!Holds && job == null) Drop(); }
         void Drop()
         {
             if (part == null || Legacy || part.Modules == null) return;
@@ -323,7 +396,7 @@ namespace LiveryStudio
             var shape = new Shape(); bool editor = HighLogic.LoadedSceneIsEditor;
             foreach (var r in renderers)
             {
-                var filter = r.GetComponent<MeshFilter>(); var mesh = filter == null ? null : filter.sharedMesh; if (mesh == null) continue;
+                var filter = r.GetComponent<MeshFilter>(); var mesh = filter == null ? null : PaintKit.SourceMesh(parent, r.transform, filter.sharedMesh); if (mesh == null) continue;
                 shape.ids.Add(r.GetInstanceID()); shape.ids.Add(mesh.GetInstanceID()); shape.ids.Add(mesh.vertexCount);
                 if (!editor) continue; // in flight, animated surfaces must not trigger a new projection
                 Matrix4x4 local = parent.transform.worldToLocalMatrix * r.transform.localToWorldMatrix;
@@ -358,6 +431,7 @@ namespace LiveryStudio
         IEnumerator<bool> Rebuild()
         {
             var timer = System.Diagnostics.Stopwatch.StartNew();
+            if (HighLogic.LoadedSceneIsFlight && !Leaving) DropDestroyed();
             var byPid = new Dictionary<uint, Part>(); var byId = new Dictionary<string, Part>();
             foreach (var c in AllParts())
             {
@@ -480,7 +554,7 @@ namespace LiveryStudio
             foreach (var r in renderers)
             {
                 if (!box.Intersects(r.bounds)) continue;
-                var filter = r.GetComponent<MeshFilter>(); var mesh = filter == null ? null : filter.sharedMesh; if (mesh == null) continue;
+                var filter = r.GetComponent<MeshFilter>(); var mesh = filter == null ? null : PaintKit.SourceMesh(p.parentPart, r.transform, filter.sharedMesh); if (mesh == null) continue;
                 var trimmed = PaintKit.TrimMesh(r.transform, mesh, frame, p.layer, p.fullSkin, p.order, p.hide, p.parentPid);
                 var baked = OwnPaint.Bake(trimmed != null ? trimmed : mesh, r.transform, frame, width, height, depth, SteepLimit);
                 if (trimmed != null) Destroy(trimmed);

@@ -321,7 +321,7 @@ namespace LiveryStudio
             foreach (var src in items)
             {
                 var layer = new Layer { name = src.name, canvas = src.canvas, matSpec = src.matSpec, matGloss = src.matGloss, matMetal = src.matMetal, matTint = src.matTint, surface = 0, hasFrame = src.hasFrame, frameCentre = src.frameCentre, frameSize = src.frameSize,
-                    hostPart = src.hostPart, hostId = src.hostId, hostPosition = src.hostPosition, detail = src.detail, scale = src.scale, offset = src.offset };
+                    hostPart = src.hostPart, hostId = src.hostId, hostPosition = src.hostPosition, detail = src.detail, frontOnly = src.frontOnly, scale = src.scale, offset = src.offset };
                 stacks[view].Add(layer); selected = layer;
             }
             if (selected != null) layers[view] = selected; else if (layers[view] != null && !stacks[view].Contains(layers[view])) layers[view] = stacks[view].Count > 0 ? stacks[view][stacks[view].Count - 1] : null;
@@ -398,7 +398,7 @@ namespace LiveryStudio
         {
             if (!layer.Placed || layer.canvas == null) return layer;
             var frame = LiveryFrame.Make(view, Parts);
-            var copy = new Layer { name = layer.name, surface = layer.surface, partNames = layer.partNames, hostPart = layer.hostPart, hostId = layer.hostId, hostPosition = layer.hostPosition, detail = layer.detail, canvas = layer.canvas, rotation = layer.rotation, opacity = layer.opacity, mirror = layer.mirror, visible = layer.visible, matSpec = layer.matSpec, matGloss = layer.matGloss, matMetal = layer.matMetal, matTint = layer.matTint, hasFrame = layer.hasFrame, frameCentre = layer.frameCentre, frameSize = layer.frameSize };
+            var copy = new Layer { name = layer.name, surface = layer.surface, partNames = layer.partNames, hostPart = layer.hostPart, hostId = layer.hostId, hostPosition = layer.hostPosition, detail = layer.detail, frontOnly = layer.frontOnly, canvas = layer.canvas, rotation = layer.rotation, opacity = layer.opacity, mirror = layer.mirror, visible = layer.visible, matSpec = layer.matSpec, matGloss = layer.matGloss, matMetal = layer.matMetal, matTint = layer.matTint, hasFrame = layer.hasFrame, frameCentre = layer.frameCentre, frameSize = layer.frameSize };
             if (!layer.keepParts) { copy.partNames = ""; copy.hostPart = ""; copy.surface = 0; } // a moved layer paints wherever it lands
             var pivot = new P2(Vector3.Dot(layer.placePivot - frame.centre, frame.right), Vector3.Dot(layer.placePivot - frame.centre, frame.up));
             var move = new P2(Vector3.Dot(layer.placeMove, frame.right), Vector3.Dot(layer.placeMove, frame.up));
@@ -579,7 +579,7 @@ namespace LiveryStudio
         }
         static LiveryPaintLayer CopyLayer(LiveryPaintLayer s)
         {
-            var copy = new Layer { name = s.name, surface = s.surface, partNames = s.partNames, hostPart = s.hostPart, hostId = s.hostId, hostPosition = s.hostPosition, detail = s.detail, canvas = s.canvas, scale = s.scale, rotation = s.rotation, opacity = s.opacity, offset = s.offset, mirror = s.mirror, visible = s.visible, matSpec = s.matSpec, matGloss = s.matGloss, matMetal = s.matMetal, matTint = s.matTint, hasFrame = s.hasFrame, frameCentre = s.frameCentre, frameSize = s.frameSize, placeMove = s.placeMove, placePivot = s.placePivot, placeScale = s.placeScale, placeTurn = s.placeTurn, placeWarp = s.placeWarp, keepParts = s.keepParts };
+            var copy = new Layer { name = s.name, surface = s.surface, partNames = s.partNames, hostPart = s.hostPart, hostId = s.hostId, hostPosition = s.hostPosition, detail = s.detail, frontOnly = s.frontOnly, canvas = s.canvas, scale = s.scale, rotation = s.rotation, opacity = s.opacity, offset = s.offset, mirror = s.mirror, visible = s.visible, matSpec = s.matSpec, matGloss = s.matGloss, matMetal = s.matMetal, matTint = s.matTint, hasFrame = s.hasFrame, frameCentre = s.frameCentre, frameSize = s.frameSize, placeMove = s.placeMove, placePivot = s.placePivot, placeScale = s.placeScale, placeTurn = s.placeTurn, placeWarp = s.placeWarp, keepParts = s.keepParts };
             // 3D paint canvases are replaced on every commit, so a snapshot needs its own copy
             if (s.name.StartsWith("3D paint") && s.canvas != null) { copy.canvas = PaintKit.NewCanvas(s.canvas.width, s.canvas.height); copy.canvas.SetPixels32(s.canvas.GetPixels32()); copy.canvas.Apply(); }
             return copy;
@@ -793,6 +793,7 @@ namespace LiveryStudio
                 files.Picture(Path.Combine(folder, file), layer.canvas);
                 var node = preset.AddNode("LAYER"); node.AddValue("view", ViewNames[i]); node.AddValue("png", relative + "/" + file); node.AddValue("name", layer.name);
                 node.AddValue("visible", layer.visible); node.AddValue("opacity", layer.opacity); node.AddValue("surface", layer.surface); node.AddValue("parts", layer.partNames); node.AddValue("detail", layer.detail);
+                if (layer.frontOnly) node.AddValue("frontOnly", true);
                 if (!string.IsNullOrEmpty(layer.hostPart)) { node.AddValue("hostPart", layer.hostPart); node.AddValue("hostId", layer.hostId); node.AddValue("hostPosition", ConfigNode.WriteVector(layer.hostPosition)); }
                 node.AddValue("scale", layer.scale); node.AddValue("offset", ConfigNode.WriteVector(layer.offset)); node.AddValue("rotation", layer.rotation); node.AddValue("mirror", layer.mirror);
                 if (layer.Placed || layer.keepParts)
@@ -880,7 +881,7 @@ namespace LiveryStudio
                 var layer = new Layer { name = node.GetValue("name") ?? ViewNames[index] + " paint", canvas = PaintKit.NewCanvas(2, 2) };
                 if (!PaintKit.LoadPng(layer.canvas, File.ReadAllBytes(file))) throw new InvalidDataException("Invalid PNG");
                 int surface; if (int.TryParse(node.GetValue("surface"), out surface)) layer.surface = Mathf.Clamp(surface, 0, 2);
-                layer.partNames = node.GetValue("parts") ?? ""; layer.hostPart = node.GetValue("hostPart") ?? ""; layer.detail = node.GetValue("detail") == "True";
+                layer.partNames = node.GetValue("parts") ?? ""; layer.hostPart = node.GetValue("hostPart") ?? ""; layer.detail = node.GetValue("detail") == "True"; layer.frontOnly = node.GetValue("frontOnly") == "True";
                 uint.TryParse(node.GetValue("hostId"), out layer.hostId); if (node.HasValue("hostPosition")) layer.hostPosition = ConfigNode.ParseVector3(node.GetValue("hostPosition"));
                 float value; if (Finite(node, "scale", out value)) layer.scale = Mathf.Clamp(value, .005f, 2);
                 if (Finite(node, "rotation", out value)) layer.rotation = value;
@@ -1205,7 +1206,7 @@ namespace LiveryStudio
                     Texture2D canvas = merged ? LiveryComposite.Render(batch.layers, width, height) : layer.canvas;
                     var frame = viewFrame;
                     var splitClock = System.Diagnostics.Stopwatch.StartNew();
-                    var pieces = LiverySurface.Split(canvas, frame, batch.targets, merged ? 1 : layer.scale, merged ? Vector2.zero : layer.offset, merged ? 0 : layer.rotation, !merged && layer.mirror, !merged && !batch.detail && !studioPaint, !skin && targetParts.Count > 0, skin, cache: cache, resolution: batch.detail ? 1536 : 0, studioSurface: sharedStudioSurface, masked: maskCut); SplitSeconds += splitClock.Elapsed.TotalSeconds;
+                    var pieces = LiverySurface.Split(canvas, frame, batch.targets, merged ? 1 : layer.scale, merged ? Vector2.zero : layer.offset, merged ? 0 : layer.rotation, !merged && layer.mirror, !merged && !batch.detail && !studioPaint, !skin && targetParts.Count > 0, skin, cache: cache, resolution: batch.detail ? 1536 : 0, studioSurface: sharedStudioSurface, masked: maskCut, shareCovered: !(batch.layers.Count == 1 && layer.frontOnly)); SplitSeconds += splitClock.Elapsed.TotalSeconds;
                     if (merged) Destroy(canvas);
                 foreach (var piece in pieces)
                 {

@@ -53,7 +53,7 @@ KSP 1.12.x · no dependencies · to upgrade, copy the new folder over the old on
 3. **File > Save livery** keeps your editable work
 4. **Apply to craft** puts the paint on the craft. Then **save the craft** in the editor
 
-**Check paint** shows where paint would be lost on Apply, and **Craft > Undo last apply** restores the craft from before.
+**Check paint** shows where paint would be lost on Apply and how many paint pieces it makes, and **Craft > Undo last apply** restores the craft from before.
 
 **Camouflage:** choose the fill tool, then **Camo**. Pick a style, colours, size and density, and press **Apply to the whole craft**. It goes on its own layer under your other paint; the underside of an aircraft is left unpainted. In Splinter you can click single shapes to move, turn, resize, recolour or delete them.
 
@@ -67,7 +67,7 @@ KSP 1.12.x · no dependencies · to upgrade, copy the new folder over the old on
 
 * **A painted craft:** send the `.craft` file by itself. Whoever opens it needs Livery Studio, but not your livery or your original pictures
 * **An editable livery:** use **File > Export livery to ZIP...**; the other player uses **File > Import livery ZIP...**. The ZIP can include the fonts it needs
-* **Luna Multiplayer:** players without Livery Studio see painted craft unpainted. Crafts and saves from 1.0.1 or older still carry the part `liverystudio-paint`: open them once with 1.0.2 to convert them, or allow that part on the server. LMP 0.29.2 does not sync craft over 10,240,000 bytes; Livery Studio warns when a painted craft gets close
+* **Luna Multiplayer:** players without Livery Studio see painted craft unpainted, and a shared vessel loses its paint once such a player flies it. Crafts and saves from 1.0.1 or older still carry the part `liverystudio-paint`: open them once with 1.0.2 to convert them, or allow that part on the server. LMP 0.29.2 does not sync craft over 10,240,000 bytes; Livery Studio warns when a painted craft gets close
 * **Going back to 1.0.1:** 1.0.1 cannot read paint saved by 1.0.2. Opening such a craft or save in 1.0.1 shows it unpainted, and saving it there removes the paint. Keep a copy before downgrading.
 
 <br>
@@ -123,7 +123,7 @@ Third-party artwork and the bundled font keep their own terms.
 
 ## Building from source
 
-`.\source\package.ps1 -Version 1.0.1 -KSP "<your KSP folder>"` builds the plugin and the release zip into `dist/`. The shader bundles in `GameData/LiveryStudio/Shaders/` are included ready to use; their source is in `source/Shaders/` and targets Unity 2019.4.18f1 (KSP 1.12).
+`.\source\package.ps1 -Version 1.0.2 -KSP "<your KSP folder>"` builds the plugin and the release zip into `dist/`. The shader bundles in `GameData/LiveryStudio/Shaders/` are included ready to use; their source is in `source/Shaders/` and targets Unity 2019.4.18f1 (KSP 1.12).
 
 <br>
 

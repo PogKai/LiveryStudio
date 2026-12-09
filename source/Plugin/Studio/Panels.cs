@@ -336,6 +336,12 @@ namespace LiveryStudio
                     y += 28;
                 }
             }
+            if (o.wrap == null && (!placed || o.view >= 2))
+            {
+                if (ui.Button(new Rect(4, y, w, 24), "Paint covered surfaces", "Also paint wings and fins hidden behind it in a side view, such as the inner face of a twin fin. Off: it lands only on the surface you see; use symmetry for the other side.", o.paintBehind))
+                    SetPaintBehind(o, !o.paintBehind);
+                y += 28;
+            }
             if (placed && (o.pairId != 0 || o.ring != 0))
             {
                 if (ui.Button(new Rect(4, y, w, 24), "Unlink copies", "Make each copy its own object, so they move and change separately. Undo links them again."))

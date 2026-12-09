@@ -9,7 +9,7 @@ namespace LiveryStudio
     {
         List<PaintFinding> findings; int findingPicked, findingsSerial;
         const int FindingRows = 9;
-        string sizeLine = "", sizeWarning, craftLine = ""; bool showSpots;
+        string sizeLine = "", sizeWarning, craftLine = "", pieceLine = ""; bool showSpots;
 
         void RunPaintCheck()
         {
@@ -23,17 +23,17 @@ namespace LiveryStudio
             ConfigNode craft = null;
             foreach (var step in painter.BuildSteps(result => craft = result, true)) { var part = step; part.Fraction = .4f + .55f * step.Fraction; part.Label = "Estimating the size: " + step.Label; yield return part; }
             yield return WorkStep.Blocking(.97f, "Measuring the painted craft");
-            sizeLine = "Size estimate unavailable."; sizeWarning = null;
+            sizeLine = "Size estimate unavailable."; sizeWarning = null; pieceLine = "";
             try
             {
-                LiveryMerge.Merge(craft); long bytes = LiveryPainter.CraftBytes(craft); bool lmp = LmpSizeCheck;
+                pieceLine = PieceLine(craft); LiveryMerge.Merge(craft); long bytes = LiveryPainter.CraftBytes(craft); bool lmp = LmpSizeCheck;
                 sizeLine = CraftSize.Summary(bytes, lmp, LiveryPainter.LmpSizeLimit, LiveryPainter.DefaultSizeLimit);
                 sizeWarning = CraftSize.Warning(bytes, lmp, LiveryPainter.LmpSizeLimit, LiveryPainter.DefaultSizeLimit);
-                Debug.Log("[Studio] check: " + bytes + " bytes. " + sizeLine + (sizeWarning == null ? "" : " " + sizeWarning));
+                Debug.Log("[Studio] check: " + pieceLine + " " + bytes + " bytes. " + sizeLine + (sizeWarning == null ? "" : " " + sizeWarning));
             }
             catch (Exception e) { Debug.LogWarning("[Studio] size estimate: " + e.Message); }
             craftLine = CraftLine(found); showSpots = false; findings = found; findingPicked = -1; findingsSerial = changeSerial;
-            status = "Paint check: " + craftLine;
+            status = "Paint check: " + craftLine + " " + pieceLine;
         }
 
         void ShowFinding(int index)
@@ -52,10 +52,29 @@ namespace LiveryStudio
                 : Mathf.Max(area, .01f).ToString("0.00") + " m² of your paint will not reach the craft (" + spots + (spots == 1 ? " spot)." : " spots).");
             return gear ? line + " Weapons and gear are never painted." : line;
         }
+        // How many paint pieces Apply would make, and from which side they come.
+        static string PieceLine(ConfigNode craft)
+        {
+            var perView = new int[4]; int total = 0;
+            foreach (var part in craft.GetNodes("PART"))
+            {
+                string id = part.GetValue("part"); if (id == null || !id.StartsWith(LiveryMerge.PieceName)) continue;
+                foreach (var module in part.GetNodes("MODULE"))
+                {
+                    int order; if (module.GetValue("name") != LiveryMerge.PieceModule || !int.TryParse(module.GetValue("liveryOrder"), out order)) continue;
+                    perView[((order % 4) + 4) % 4]++; total++;
+                }
+            }
+            if (total == 0) return "No paint pieces.";
+            var sides = new List<string>(); for (int v = 0; v < 4; v++) if (perView[v] > 0) sides.Add(LiveryPainter.ViewNames[v].ToLowerInvariant() + " " + perView[v]);
+            return total + (total == 1 ? " paint piece (" : " paint pieces (") + string.Join(", ", sides.ToArray()) + ")";
+        }
+        const string PieceTip = "A base colour made with Fill > Part recolour adds no pieces.";
+        float PieceHeight { get { return 22 + (MaterialShaders ? 20 : 0); } }
         float CraftLineHeight { get { return Widgets.TextHeight(craftLine, 310) + 8; } }
         float WarningHeight { get { return sizeWarning == null ? 0 : Widgets.TextHeight(sizeWarning, 310) + 6; } }
         float SpotsHeight { get { return !showSpots ? 0 : Mathf.Min(findings.Count, FindingRows) * 28 + (findings.Count > FindingRows ? 20 : 0) + (findingPicked >= 0 ? 84 : 0); } }
-        float FindingsHeight { get { return 36 + CraftLineHeight + 24 + WarningHeight + 38 + SpotsHeight; } }
+        float FindingsHeight { get { return 36 + CraftLineHeight + PieceHeight + 24 + WarningHeight + 38 + SpotsHeight; } }
         Rect FindingsRect(Rect view) { return new Rect(view.x + 10, view.y + 46, 330, FindingsHeight); }
 
         // Runs before the view handles the mouse, so clicks on the panel don't paint.
@@ -68,6 +87,8 @@ namespace LiveryStudio
             if (ui.IconButton(new Rect(r.xMax - 32, r.y + 6, 24, 24), Icon.Close, "Hide the paint check")) { findings = null; return; }
             float y = r.y + 36;
             Widgets.Label(new Rect(r.x + 10, y, r.width - 20, CraftLineHeight), craftLine, Theme.Text, 12, false, TextAnchor.UpperLeft, true); y += CraftLineHeight;
+            Widgets.Label(new Rect(r.x + 10, y + 2, r.width - 20, 20), pieceLine, Theme.Text, 12); y += 22;
+            if (MaterialShaders) { Widgets.Label(new Rect(r.x + 10, y, r.width - 20, 18), PieceTip, Theme.Dim, 11); y += 20; }
             Widgets.Label(new Rect(r.x + 10, y + 2, r.width - 20, 20), sizeLine, Theme.Dim, 12); y += 24;
             if (sizeWarning != null) { Widgets.Label(new Rect(r.x + 10, y, r.width - 20, WarningHeight), sizeWarning, Theme.Handle, 12, false, TextAnchor.UpperLeft, true); y += WarningHeight; }
             if (ui.Button(new Rect(r.x + 8, y + 4, 100, 26), "Check again", "Run the check on the paint as it is now")) { RunPaintCheck(); return; }

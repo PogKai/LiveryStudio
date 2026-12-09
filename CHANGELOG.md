@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.2
+
+* Fitting a livery to another aircraft is now two steps: one box moves and resizes the whole livery on every side, then each marking is placed in turn
+* Pins: pull single spots of a fitted livery into place, with a live preview, a reach setting and a mirrored pin on the other side
+* Paint is stored on the craft's root part instead of an extra part, so players without Livery Studio can load a painted craft (unpainted) instead of getting an error. Crafts and saves from 1.0.1 convert when opened
+* In flight, paint stays on separated stages, undocked vessels and the pieces left after the root part is destroyed
+* Paint survives re-rooting the craft in the editor
+* Paint-area masks now also cut paint from a loaded livery
+* Placed text, images and shapes land only on the surface you see, so a marking on one fin no longer shows on the inner face of the other. "Paint covered surfaces" in Properties paints those hidden faces too. Liveries from earlier versions apply as before
+* Check paint also shows how many paint pieces Apply will make
+* Part recolour: an "All" channel recolours every section in one pass, Material on Plain keeps each part's own shine, and the status line says how many parts were recoloured. A click recolours any part that has a recolour configuration, including masked parts and landing gear; when nothing can be recoloured a message box says why
+* Flow camouflage breaks long fuselages into patches instead of a few large blocks
+* Canopy masks keep working on parts repainted with Reforged Materials
+* A livery file that fails to load is no longer saved over, and one unreadable piece no longer drops the rest
+* Faster and lighter in the studio and in flight
+* Note: 1.0.1 cannot read paint saved by 1.0.2. Keep a copy before going back
+
 ## 1.0.1
 
 * Masks are listed in the Layers panel, so you can see, highlight and remove each one: the automatic canopy glass, your own mask, and masked surfaces

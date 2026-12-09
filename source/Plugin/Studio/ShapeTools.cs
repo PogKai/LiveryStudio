@@ -73,6 +73,13 @@ namespace LiveryStudio
             status = on ? "The other side now shows a mirror image." : "Both sides read the same way.";
         }
 
+        void SetPaintBehind(PaintObject o, bool on)
+        {
+            if (IsTemplate(o)) { o.paintBehind = on; return; }
+            ObjectUndoPoint(); o.paintBehind = on; MarkObject(o); SyncPair(o);
+            status = on ? "Covered wings and fins behind it take this paint too." : "It now lands only on the surface you see.";
+        }
+
         // Puts an unlinked object (pasted, unlinked or placed without symmetry) back under symmetry.
         void LinkCopies(PaintObject o)
         {

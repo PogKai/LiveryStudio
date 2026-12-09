@@ -28,6 +28,8 @@ namespace LiveryStudio
             public WingFloor wing;
             // mirrorArt: the mirrored partner shows a mirror image of the picture. reflected: this one is the mirror image.
             public bool mirrorArt, reflected;
+            // On: covered wings and fins behind a flat object in a side view take it too.
+            public bool paintBehind;
             // Symmetry was on but no copy fitted; one is added as soon as the object is moved somewhere it does.
             public bool awaitsCopy;
             public Vector2 wrapOffset;
@@ -792,7 +794,7 @@ namespace LiveryStudio
             }
             if (Wraps(o.kind)) { n.AddValue("surfaceFit", o.surfaceFit); n.AddValue("wrapAcross", o.wrapAcross); if (o.wing.On) { n.AddValue("wingPoint", ConfigNode.WriteVector(o.wing.Point)); n.AddValue("wingNormal", ConfigNode.WriteVector(o.wing.Normal)); } }
             n.AddValue("world", ConfigNode.WriteVector(o.world)); n.AddValue("normal", ConfigNode.WriteVector(o.normal)); n.AddValue("size", ConfigNode.WriteVector(new Vector2(o.widthM, o.heightM)));
-            n.AddValue("rotation", Flt(o.rotation)); n.AddValue("opacity", Flt(o.opacity)); n.AddValue("flipH", o.flipH); n.AddValue("flipV", o.flipV); if (o.awaitsCopy) n.AddValue("awaitsCopy", true); if (o.mirrorArt) n.AddValue("mirrorArt", true); if (o.reflected) n.AddValue("reflected", true); n.AddValue("lockAspect", o.lockAspect);
+            n.AddValue("paintBehind", o.paintBehind); n.AddValue("rotation", Flt(o.rotation)); n.AddValue("opacity", Flt(o.opacity)); n.AddValue("flipH", o.flipH); n.AddValue("flipV", o.flipV); if (o.awaitsCopy) n.AddValue("awaitsCopy", true); if (o.mirrorArt) n.AddValue("mirrorArt", true); if (o.reflected) n.AddValue("reflected", true); n.AddValue("lockAspect", o.lockAspect);
             n.AddValue("crop", ConfigNode.WriteVector(new Vector4(o.cropL, o.cropR, o.cropT, o.cropB))); n.AddValue("tint", ConfigNode.WriteColor(o.tint)); n.AddValue("useTint", o.useTint);
             n.AddValue("matSpec", Flt(pm.spec)); n.AddValue("matGloss", Flt(pm.gloss)); n.AddValue("matMetal", Flt(pm.metal));
             if (o.kind == ObjKind.Text)
@@ -816,7 +818,7 @@ namespace LiveryStudio
             o.hasSymmetry = n.HasValue("symPivot") && n.HasValue("symDirection");
             if (o.hasSymmetry) { o.symPivot = ConfigNode.ParseVector3(n.GetValue("symPivot")); o.symDirection = Symmetry.Unit(ConfigNode.ParseVector3(n.GetValue("symDirection")), o.ring != 0 ? Vector3.up : Vector3.right); }
             o.world = ConfigNode.ParseVector3(n.GetValue("world") ?? "0,0,0"); o.normal = ConfigNode.ParseVector3(n.GetValue("normal") ?? "0,1,0"); var size = ConfigNode.ParseVector2(n.GetValue("size") ?? "1,1"); o.widthM = size.x; o.heightM = size.y;
-            o.rotation = F(n, "rotation", 0); o.opacity = F(n, "opacity", 1); o.flipH = B(n, "flipH", false); o.flipV = B(n, "flipV", false); o.awaitsCopy = B(n, "awaitsCopy", false); o.mirrorArt = B(n, "mirrorArt", false); o.reflected = B(n, "reflected", false); o.lockAspect = B(n, "lockAspect", true);
+            o.paintBehind = B(n, "paintBehind", true); o.rotation = F(n, "rotation", 0); o.opacity = F(n, "opacity", 1); o.flipH = B(n, "flipH", false); o.flipV = B(n, "flipV", false); o.awaitsCopy = B(n, "awaitsCopy", false); o.mirrorArt = B(n, "mirrorArt", false); o.reflected = B(n, "reflected", false); o.lockAspect = B(n, "lockAspect", true);
             if (n.HasValue("crop")) { var c = ConfigNode.ParseVector4(n.GetValue("crop")); o.cropL = c.x; o.cropR = c.y; o.cropT = c.z; o.cropB = c.w; }
             if (n.HasValue("tint")) o.tint = ConfigNode.ParseColor(n.GetValue("tint")); o.useTint = B(n, "useTint", false);
             float spec = F(n, "matSpec", -1); o.mat = spec >= 0 ? MaterialIndex(spec, F(n, "matGloss", .5f), F(n, "matMetal", 0), true) : (byte)0;

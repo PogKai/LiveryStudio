@@ -302,7 +302,7 @@ namespace LiveryStudio
         const float BaseFactor = 1.25f, DetailFactor = 1.25f;
 
 
-        public static List<LiveryPiece> Split(Texture2D canvas, LiveryFrame frame, IList<Part> parts, float scale, Vector2 offset, float rotation, bool mirror, bool binaryAlpha = true, bool fullPart = false, bool skinOnly = false, int resolution = 0, SurfaceCache cache = null, bool studioSurface = false, Func<float, float, bool> masked = null)
+        public static List<LiveryPiece> Split(Texture2D canvas, LiveryFrame frame, IList<Part> parts, float scale, Vector2 offset, float rotation, bool mirror, bool binaryAlpha = true, bool fullPart = false, bool skinOnly = false, int resolution = 0, SurfaceCache cache = null, bool studioSurface = false, Func<float, float, bool> masked = null, bool shareCovered = true)
         {
             const int scan = SurfaceCache.Scan;
             bool ownCache = cache == null; if (ownCache) cache = new SurfaceCache(parts);
@@ -359,7 +359,7 @@ namespace LiveryStudio
             {
                 if (regions.ContainsKey(part)) continue;
                 bool procedural = fullPart && part.partInfo.name.StartsWith("B9.Aero.Wing.Procedural.");
-                bool sharedFin = studioSurface && artMinX < artMaxX && LiveryPainter.SharesOccludedFinPaint(part, frame.view);
+                bool sharedFin = studioSurface && shareCovered && artMinX < artMaxX && LiveryPainter.SharesOccludedFinPaint(part, frame.view);
                 if ((procedural || sharedFin) && Faces(cache, part, frame))
                     regions[part] = new Region { part = part, minX = 0, maxX = 0, minY = 0, maxY = 0, front = float.MinValue, back = float.MaxValue };
             }

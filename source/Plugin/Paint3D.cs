@@ -16,7 +16,7 @@ namespace LiveryStudio
         static readonly Vector3 Shift = new Vector3(0, -3000, 0), BallPosition = new Vector3(0, -3500, 0);
         public enum Tool { Brush, Eraser, Fill, FillPart, Picker, Stamp, FillAll, Select, Image, Text, Shape, Line, Gradient, Protect, FreeShape, Band, Camo }
         static readonly string[] ToolNames = { "Brush", "Eraser", "Fill", "Fill part", "Picker", "Stamp", "Fill all", "Select", "Image", "Text", "Shape", "Line", "Gradient", "Mask" };
-        static readonly string[] ChannelNames = { "Main", "Second", "Detail", "Main + Second" };
+        static readonly string[] ChannelNames = { "Main", "Second", "Detail", "Main + Second", "All channels" };
 
         sealed class Clone { public Part part; public int partId; public Mesh mesh; public int[] triView; public bool paintable; public string key; public int[] island; public Transform tf; public bool refused; public Mesh overlay; public HashSet<int> hidden; public Material[] skin; public Matrix4x4 world; public string meshName; public bool glass, canopy; public MeshRenderer skinRenderer; public bool[][] stacked; public MeshRenderer excluded; }
         readonly List<Clone> cloneOrder = new List<Clone>(); // build order, which settles ties between surfaces at one depth
@@ -164,6 +164,7 @@ namespace LiveryStudio
                     var go = new GameObject("clone"); go.layer = CloneLayer; go.transform.SetParent(root.transform, false);
                     go.transform.position = rend.transform.position + Shift; go.transform.rotation = rend.transform.rotation; go.transform.localScale = rend.transform.lossyScale;
                     go.AddComponent<MeshFilter>().sharedMesh = mesh; var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterials = rend.sharedMaterials; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
+                    mesh = PaintKit.SourceMesh(part, rend.transform, mesh);
                     var block = new MaterialPropertyBlock(); rend.GetPropertyBlock(block);
                     // The editor's selection glow and heat tint would colour the view, and the pictures the wand reads.
                     block.SetColor("_RimColor", Color.clear); block.SetColor("_TemperatureColor", Color.clear); mr.SetPropertyBlock(block);
@@ -657,7 +658,8 @@ namespace LiveryStudio
             return false;
         }
         // Recolours one part's recolourable texture sections; the detail channel of cockpits holds the canopy tint, so it is left alone.
-        int TuRecolor(Part part, Color c, float specular, float metallic)
+        // keepFinish: only the colour changes and each section keeps its own shine.
+        int TuRecolor(Part part, Color c, float specular, float metallic, bool keepFinish)
         {
             int count = 0; bool cockpit = part.partInfo.name.ToLowerInvariant().Contains("cockpit");
             for (int i = 0; i < part.Modules.Count; i++)
@@ -667,9 +669,15 @@ namespace LiveryStudio
                 var type = cols.GetType().GetElementType();
                 for (int k = 0; k < 3; k++)
                 {
-                    bool use = channel == 3 ? k < 2 : k == channel; if (!use || (k == 2 && cockpit)) continue;
-                    float detail = (float)type.GetField("detail").GetValue(cols.GetValue(k));
-                    cols.SetValue(Activator.CreateInstance(type, new object[] { c, specular, metallic, detail }), k);
+                    bool use = channel == 4 || (channel == 3 ? k < 2 : k == channel); if (!use || (k == 2 && cockpit)) continue;
+                    object old = cols.GetValue(k); float detail = (float)type.GetField("detail").GetValue(old);
+                    float s = specular, m = metallic;
+                    if (keepFinish)
+                    {
+                        var sf = type.GetField("specular"); var mf = type.GetField("metallic");
+                        if (sf != null && mf != null) { s = (float)sf.GetValue(old); m = (float)mf.GetValue(old); }
+                    }
+                    cols.SetValue(Activator.CreateInstance(type, new object[] { c, s, m, detail }), k);
                 }
                 TuSet(module, section, cols); count++;
             }
@@ -693,8 +701,34 @@ namespace LiveryStudio
         void TurdFill(IEnumerable<Part> targets)
         {
             targets = new List<Part>(targets); TuRemember(targets);
-            int parts = 0, sections = 0; foreach (var part in targets) { int n = TuRecolor(part, color, Mathf.Clamp01(spec), Mathf.Clamp01(metal)); if (n > 0) { parts++; sections += n; } }
-            status = parts == 0 ? "Nothing recoloured: that part has no recolourable Textures Unlimited paint. Use decal paint there." : "Recoloured " + sections + " part paint sections on " + parts + " parts (" + ChannelNames[channel] + ").";
+            int parts = 0, sections = 0, asked = 0;
+            foreach (var part in targets) { asked++; int n = TuRecolor(part, color, Mathf.Clamp01(spec), Mathf.Clamp01(metal), !customMaterial); if (n > 0) { parts++; sections += n; } }
+            if (parts == 0) { status = "Nothing recoloured."; RecolourFailed(new List<Part>(targets)); return; }
+            status = "Recoloured " + parts + (asked > parts ? " of " + asked : "") + " parts (" + ChannelNames[channel] + "). No paint pieces added." + (asked > parts ? " The other parts have no recolourable paint: use decal paint where they need colour." : "");
+        }
+        // Why Part recolour cannot change this part; null when it can.
+        static string TuWhyNot(Part part)
+        {
+            if (part == null || part.partInfo == null || LiveryMerge.IsLiveryPart(part)) return "it is not a part that can be recoloured (Livery Studio's own paint part)";
+            bool any = false;
+            for (int i = 0; i < part.Modules.Count; i++)
+            {
+                var module = part.Modules[i]; if (module.moduleName != "KSPTextureSwitch") continue;
+                any = true; if (TuRecolorable(module) && TuGet(module, TuSection(module)) != null) return null;
+            }
+            return any ? "its current texture set does not allow recolouring. Pick a recolourable texture set in the part's right-click menu" : "it has no Textures Unlimited recolour configuration";
+        }
+        void RecolourFailed(List<Part> targets)
+        {
+            string message;
+            if (targets.Count == 1) message = targets[0].partInfo.title + " was not recoloured: " + (TuWhyNot(targets[0]) ?? "the " + ChannelNames[channel] + " channel has nothing to recolour on this part") + ".";
+            else
+            {
+                int none = 0, locked = 0, other = 0;
+                foreach (var part in targets) { string why = TuWhyNot(part); if (why == null) other++; else if (why.StartsWith("it has no")) none++; else if (why.StartsWith("its current")) locked++; else other++; }
+                message = "None of the " + targets.Count + " parts was recoloured. " + none + " have no Textures Unlimited recolour configuration, " + locked + " use a texture set that does not allow recolouring, " + other + " have nothing to recolour on the " + ChannelNames[channel] + " channel or are not valid parts.";
+            }
+            RecolourNotice(message + (targets.Count == 1 ? " Use paint if this part needs colour." : " Use paint where these parts need colour."));
         }
 
         // On cockpit parts the Second colour channel holds only the canopy frame, so it can be repainted without touching the body or the glass.
@@ -792,12 +826,14 @@ namespace LiveryStudio
                 float gain = used + small.Count < CrispLimit ? CrispGain(o, v) : 0;
                 // A marking placed over a small one needs its own layer too, to stay above it.
                 if (gain == 0 && small.Exists(item => Overlapping(item.Key, o, v))) gain = 1;
+                // Apply can leave covered fins out only for an object cut on its own.
+                if (gain == 0 && FrontOnly(o, v) && OverFin(o, v)) gain = 1;
                 if (gain > 0) small.Add(new KeyValuePair<PaintObject, float>(o, gain));
                 else run?.Add(o);
             }
         }
 
-        List<LiveryPaintLayer> SmallLayers(PaintObject o, float gain, int v, LiveryPainter painter, Color32[] scratch, byte[] scratchMaterials)
+        List<LiveryPaintLayer> SmallLayers(PaintObject o, float gain, int v, LiveryPainter painter, Color32[] scratch, byte[] scratchMaterials, HashSet<int> painted = null)
         {
             var made = new List<LiveryPaintLayer>();
             var host = o.wrap?.part;
@@ -810,8 +846,8 @@ namespace LiveryStudio
                 }
                 return made;
             }
-            var layer = CrispLayer(o, v, gain, 0, scratch, scratchMaterials);
-            if (layer != null) { if (host != null) painter.AnchorObjectLayer(layer, host); made.Add(layer); }
+            var layer = CrispLayer(o, v, gain, 0, scratch, scratchMaterials, painted);
+            if (layer != null) { if (host != null) painter.AnchorObjectLayer(layer, host); layer.frontOnly = FrontOnly(o, v); made.Add(layer); }
             return made;
         }
 

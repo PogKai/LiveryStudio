@@ -129,6 +129,37 @@ namespace LiveryStudio
         }
         // Spheres belong to one part instance (same part type, same mesh name elsewhere on the craft is unaffected).
         public static string InstanceKey(Part part, string meshName, uint savedPid = 0) { return MeshKey(part, meshName) + "!" + (savedPid != 0 ? savedPid : part == null ? 0u : part.persistentId); }
+        struct SourceChoice { public Mesh live, own; public Bounds seen; public int vertices; }
+        static readonly Dictionary<int, SourceChoice> sourceMeshes = new Dictionary<int, SourceChoice>();
+        // The part's own mesh when the live one is a re-cut of the same surface. See docs/design-notes.md, "Meshes re-cut by other mods".
+        public static Mesh SourceMesh(Part part, Transform tf, Mesh live)
+        {
+            if (live == null || tf == null || part == null || part.partInfo == null || part.partInfo.partPrefab == null) return live;
+            int id = live.GetInstanceID();
+            // a procedural part reshapes its mesh in place and Unity reuses ids, so a choice only holds for the same mesh while it looks the same
+            if (sourceMeshes.TryGetValue(id, out SourceChoice known) && ReferenceEquals(known.live, live) && known.vertices == live.vertexCount && known.seen == live.bounds) return known.own != null ? known.own : live;
+            if (sourceMeshes.Count > 4096) sourceMeshes.Clear();
+            Mesh own = null; string path = null;
+            for (var t = tf; t != null && t != part.transform; t = t.parent) path = path == null ? t.name : t.name + "/" + path;
+            var twin = path == null ? null : part.partInfo.partPrefab.transform.Find(path); var filter = twin == null ? null : twin.GetComponent<MeshFilter>();
+            if (filter != null) own = filter.sharedMesh;
+            if (own == live || own == null || !own.isReadable || !live.isReadable || own.vertexCount == live.vertexCount || !SameSurface(own, live)) own = null;
+            if (own != null) Debug.Log("[LiveryStudio] " + part.partInfo.name + "/" + tf.name + ": mesh was re-cut (" + live.vertexCount + " vertices, own " + own.vertexCount + "); rules use the part's own mesh");
+            sourceMeshes[id] = new SourceChoice { live = live, own = own, seen = live.bounds, vertices = live.vertexCount }; return own != null ? own : live;
+        }
+        static bool SameSurface(Mesh a, Mesh b)
+        {
+            Vector3 size = a.bounds.size; float slack = .002f * (1 + size.magnitude);
+            if ((a.bounds.center - b.bounds.center).magnitude > slack || (size - b.bounds.size).magnitude > slack) return false;
+            float areaA = Area(a), areaB = Area(b);
+            return Mathf.Abs(areaA - areaB) <= .002f * Mathf.Max(areaA, areaB);
+        }
+        static float Area(Mesh mesh)
+        {
+            var v = mesh.vertices; var t = mesh.triangles; float sum = 0;
+            for (int i = 0; i + 2 < t.Length; i += 3) sum += Vector3.Cross(v[t[i + 1]] - v[t[i]], v[t[i + 2]] - v[t[i]]).magnitude;
+            return sum * .5f;
+        }
         public static string MeshKey(Part part, string meshName) { return (part == null || part.partInfo == null ? "" : part.partInfo.name) + "/" + meshName; }
 
         internal const string StudioSurfaceRule = "@studio-surface";

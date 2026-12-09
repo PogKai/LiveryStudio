@@ -25,6 +25,7 @@ namespace LiveryStudio
         bool ModalOpen { get { return dialog != null || filesOpen || explorerOpen || exportPath != null || helpOpen || guidePage >= 0; } }
 
         void Ask(string heading, string message, params Choice[] choices) { menu = null; dialog = new Dialog { Title = heading, Message = message, Choices = choices }; }
+        void RecolourNotice(string message) { Ask("Part recolour changed nothing", message, new Choice("OK", null, Theme.Accent)); }
         void AskText(string heading, string message, string initial, Action<string> entered) { menu = null; dialog = new Dialog { Title = heading, Message = message, Input = initial, Entered = entered }; }
 
         static bool MouseHeld { get { return Input.GetMouseButton(0); } }
@@ -225,7 +226,7 @@ namespace LiveryStudio
             if (ui.Button(new Rect(x + 70, 6, 64, 26), "Redo", "Redo  (Ctrl+Y / Ctrl+Shift+Z)", false, redo.Count > 0)) Run(Command.Redo, false);
             x += 134;
             var painter = LiveryPainter.Instance;
-            if (ui.Button(new Rect(layout.Width - 426, 6, 110, 26), "Check paint", "Show where paint will be lost on Apply, and why", findings != null)) RunPaintCheck();
+            if (ui.Button(new Rect(layout.Width - 426, 6, 110, 26), "Check paint", "Show where paint will be lost on Apply, how many paint pieces it makes and how big the craft file gets", findings != null)) RunPaintCheck();
             float nameRight = layout.Width - 450;
             float nameX = Mathf.Max(x + 20, Mathf.Min(layout.Width / 2 - 150, nameRight - 300));
             float nameWidth = Mathf.Clamp(nameRight - nameX, 0, 300);
@@ -462,10 +463,10 @@ namespace LiveryStudio
                 if ((tool == Tool.FillPart || tool == Tool.FillAll) && !MaterialShaders) turdFill = false;
                 if ((tool == Tool.FillPart || tool == Tool.FillAll) && MaterialShaders)
                 {
-                    turdFill = ui.Segments(new Rect(x, y, 240, 28), new[] { "Decal paint", "Part recolour" }, turdFill ? 1 : 0, new[] { "Paint on top of the parts", "Changes the part's own Textures Unlimited paint" }) == 1; x += 252;
+                    turdFill = ui.Segments(new Rect(x, y, 240, 28), new[] { "Decal paint", "Part recolour" }, turdFill ? 1 : 0, new[] { "Paint on top of the parts. Every painted part adds paint pieces to the craft.", "Changes the part's own Textures Unlimited paint. Adds no paint pieces: the lightest way to give the craft a base colour. Material: Plain keeps each part's own shine." }) == 1; x += 252;
                     if (turdFill)
                     {
-                        channel = ui.Segments(new Rect(x, y, 300, 28), new[] { "Main", "Second", "Detail", "Both" }, channel, new[] { "Main channel", "Second channel", "Detail channel", "Main and second channels" }); x += 312;
+                        channel = ui.Segments(new Rect(x, y, 340, 28), new[] { "Main", "Second", "Detail", "Both", "All" }, channel, new[] { "Main channel", "Second channel", "Detail channel", "Main and second channels", "Every channel. Canopy tint is left alone." }); x += 352;
                         if (canopyParts.Count > 0 && ui.Button(new Rect(x, y, 130, 28), "Canopy frame", "Colour the canopy frame with this paint")) { CanopyFrame(); Touch(); }
                         return;
                     }

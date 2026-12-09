@@ -39,7 +39,7 @@ namespace LiveryStudio
         }
 
         // One object as its own cropped layer, or null. scratch is a clear view-sized buffer and is left clear.
-        LiveryPaintLayer CrispLayer(PaintObject o, int v, float gain, int target, Color32[] scratch, byte[] scratchMaterials)
+        LiveryPaintLayer CrispLayer(PaintObject o, int v, float gain, int target, Color32[] scratch, byte[] scratchMaterials, HashSet<int> painted = null)
         {
             int width = cw[v], height = ch[v];
             BoundsInView(o, v, out int a, out int b, out int c, out int d);
@@ -74,9 +74,13 @@ namespace LiveryStudio
                 ObjectComposite.Draw(source, colours, materials, grid.owners, w, 0, 0, w - 1, h - 1, 1, true);
             }
 
-            double red = 0, green = 0, blue = 0; int painted = 0;
-            foreach (var colour in colours) if (colour.a > 0) { red += colour.r; green += colour.g; blue += colour.b; painted++; }
-            if (painted == 0) return null;
+            double red = 0, green = 0, blue = 0; int count = 0;
+            for (int i = 0; i < colours.Length; i++)
+            {
+                var colour = colours[i]; if (colour.a == 0) continue;
+                red += colour.r; green += colour.g; blue += colour.b; count++; painted?.Add(grid.owners[i]);
+            }
+            if (count == 0) return null;
             var texture = PaintKit.NewCanvas(w, h); texture.SetPixels32(colours); texture.Apply();
             var paint = mats[o.mat];
             return new LiveryPaintLayer
@@ -84,11 +88,33 @@ namespace LiveryStudio
                 name = CrispName + (o.mat == 0 ? "" : " - " + paint.name), canvas = texture, detail = true, scale = share,
                 offset = new Vector2((left + spanX * .5f) / width - .5f, (bottom + spanY * .5f) / height - .5f),
                 matSpec = paint.spec, matGloss = paint.gloss, matMetal = paint.metal, hasFrame = true, frameCentre = frames[v].centre, frameSize = new Vector2(frames[v].width, frames[v].height),
-                matTint = new Color((float)(red / painted / 255), (float)(green / painted / 255), (float)(blue / painted / 255), 1)
+                matTint = new Color((float)(red / count / 255), (float)(green / count / 255), (float)(blue / count / 255), 1)
             };
         }
 
         public const string CrispName = "3D paint objects crisp";
+
+        // A flat object in a side view that stays off the covered wings and fins behind it.
+        bool FrontOnly(PaintObject o, int v) { return o.wrap == null && !o.paintBehind && v >= 2; }
+
+        // Whether a wing or fin lies inside the object's box in this view, seen or covered.
+        bool OverFin(PaintObject o, int v)
+        {
+            BoundsInView(o, v, out int a, out int b, out int c, out int d);
+            foreach (var clone in cloneOrder)
+            {
+                if (!clone.paintable || !LiveryPainter.SharesOccludedFinPaint(clone.part, v)) continue;
+                var box = clone.mesh.bounds; float x0 = float.MaxValue, x1 = float.MinValue, y0 = x0, y1 = x1;
+                for (int k = 0; k < 8; k++)
+                {
+                    var corner = box.center + Vector3.Scale(box.extents, new Vector3((k & 1) == 0 ? -1 : 1, (k & 2) == 0 ? -1 : 1, (k & 4) == 0 ? -1 : 1));
+                    var uv = UV(frames[v], clone.world.MultiplyPoint3x4(corner));
+                    x0 = Mathf.Min(x0, uv.x); x1 = Mathf.Max(x1, uv.x); y0 = Mathf.Min(y0, uv.y); y1 = Mathf.Max(y1, uv.y);
+                }
+                if (x0 * cw[v] <= c && x1 * cw[v] >= a && y0 * ch[v] <= d && y1 * ch[v] >= b) return true;
+            }
+            return false;
+        }
 
         // Surface owners come from the nearest view pixel; depth is blended so wrapped art stays smooth.
         ViewGrid CropGrid(int v, float left, float bottom, int w, int h, float stepX, float stepY)

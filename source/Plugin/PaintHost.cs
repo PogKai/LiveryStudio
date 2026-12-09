@@ -18,6 +18,7 @@ namespace LiveryStudio
             GameEvents.onLevelWasLoadedGUIReady.Add(OnScene); GameEvents.onGameSceneLoadRequested.Add(OnSceneRequested);
             GameEvents.onProtoVesselLoad.Add(OnProtoVesselLoad);
             GameEvents.onEditorLoad.Add(OnEditorLoad); GameEvents.onEditorShipModified.Add(OnShipModified);
+            GameEvents.onVesselLoaded.Add(OnVesselLoaded);
         }
 
         void OnDestroy()
@@ -25,9 +26,21 @@ namespace LiveryStudio
             GameEvents.onLevelWasLoadedGUIReady.Remove(OnScene); GameEvents.onGameSceneLoadRequested.Remove(OnSceneRequested);
             GameEvents.onProtoVesselLoad.Remove(OnProtoVesselLoad);
             GameEvents.onEditorLoad.Remove(OnEditorLoad); GameEvents.onEditorShipModified.Remove(OnShipModified);
+            GameEvents.onVesselLoaded.Remove(OnVesselLoaded);
         }
 
-        void OnScene(GameScenes scene) { if (scene != GameScenes.LOADING && scene != GameScenes.LOADINGBUFFER) Inject(); }
+        // Parts without paint shed the module as soon as their vessel is loaded, so each part's modules match its saved ones. Luna Multiplayer reports a vessel whose counts differ.
+        void OnVesselLoaded(Vessel vessel)
+        {
+            if (vessel == null || vessel.parts == null) return;
+            foreach (var p in vessel.parts)
+            {
+                var master = p == null || p.Modules == null ? null : p.Modules.GetModule<ModuleLiveryMaster>();
+                if (master != null) master.DropIfEmpty();
+            }
+        }
+
+        void OnScene(GameScenes scene) { ModuleLiveryMaster.Leaving = false; if (scene != GameScenes.LOADING && scene != GameScenes.LOADINGBUFFER) Inject(); }
 
         // Adds the paint module to every part definition, so a craft's paint module loads on whichever part is its root.
         static void Inject()
@@ -46,7 +59,7 @@ namespace LiveryStudio
         // A craft launched straight from a file (the launch site dialog) flies a converted copy.
         void OnSceneRequested(GameScenes scene)
         {
-            PaintKit.ForgetIslands();
+            PaintKit.ForgetIslands(); ModuleLiveryMaster.Leaving = true;
             if (scene != GameScenes.FLIGHT) return;
             try
             {
