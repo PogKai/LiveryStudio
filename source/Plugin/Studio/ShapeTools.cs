@@ -179,7 +179,8 @@ namespace LiveryStudio
             {
                 if (!Raycast(new Ray(eye, centre + o.rowRight * at.x + o.rowUp * at.y - eye), out Pick hit)) continue;
                 var c = o.Copy(); ClearRow(c); c.rowOf = o.id; c.pairId = 0; c.awaitsCopy = false;
-                if (!PlaceLike(c, o, hit, true)) continue;
+                // off the first object's surface, a face seen almost edge-on (a wing top from the side) would only smear the copy
+                if (!PlaceOnShell(c, o, hit) && (Vector3.Dot(hit.normal, (eye - hit.point - Shift).normalized) < .3f || !PlaceLike(c, o, hit, true))) continue;
                 Vector3 at3 = CentreOf(c).point; bool free = true;
                 foreach (var used in taken) if ((used - at3).sqrMagnitude < .0625f * step * step) { free = false; break; }
                 if (!free) continue;
@@ -196,6 +197,24 @@ namespace LiveryStudio
             int asked = offsets.Count + 1;
             status = (made + 1) + " in the row" + (made + 1 < asked ? " (" + (asked - made - 1) + " did not fit the surface)" : "") + (unpaired > 0 ? "; " + unpaired + " without a mirrored partner" : "") + ". Move or resize the first one and the row follows.";
         }
+        // Puts a copy on the first object's own wrapped surface, at the pick, so the whole row shares one surface and one direction.
+        bool PlaceOnShell(PaintObject c, PaintObject like, Pick hit)
+        {
+            if (like.wrap?.part == null || hit.clone == null) return false;
+            var wing = like.wrapAcross ? like.wing : default(WingFloor);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                var map = MapImage(like.wrap, like.world, like.view, wing);
+                if (!WrapCoordinates(like.wrap, true, map, hit, out float x, out float y) || !WrappedObjectPick(like.wrap, true, map, x, y, out Pick back) ||
+                    (back.point - hit.point).sqrMagnitude > .04f) return false;
+                c.view = like.view; c.world = like.world; c.normal = like.normal; c.uv = like.uv;
+                c.wrap = like.wrap; c.wrapOffset = new Vector2(x, y); c.wrapAcross = true; c.wing = wing;
+                if (pass == 1 || wing.On) return true;
+                // a copy that lands on a wing takes that wing as its floor, and is measured again with it
+                wing = FloorUnder(c); if (!wing.On) return true;
+            }
+            return true;
+        }
         // Puts an object at a pick as a fresh click there would: wrapped where the surface allows, flat under Auto where it does not.
         bool PlaceLike(PaintObject c, PaintObject like, Pick hit, bool across)
         {
@@ -211,8 +230,11 @@ namespace LiveryStudio
         }
 
         // ---------- the row's own box: one outline, dragged to move the row, its corners to scale it ----------
-        int rowDrag; Rect rowRect, rowView, rowBoxView; int rowRectFor; Vector2 rowPress, rowCentre; float rowWidth, rowHeight, rowTurn, rowAngleAtPress; Vector2 rowSpanAtPress; bool rowMoved;
-        static Vector2 RowTurnHandle(Rect r) { return new Vector2(r.center.x, r.yMin - 26); }
+        int rowDrag; Rect rowView, rowBoxView; int rowRectFor; Vector2 rowPress, rowCentre; float rowWidth, rowHeight, rowTurn, rowAngleAtPress; Vector2 rowSpanAtPress; Vector3 rowRightAtPress, rowUpAtPress; bool rowMoved;
+        // The box lies along the row: its axes on screen, the reach along each, and the handles drawn from them.
+        Vector2 rowAlong = Vector2.right, rowDown = Vector2.up, rowLow, rowHigh, rowHandle; readonly Vector2[] rowQuad = new Vector2[4];
+        Vector2 RowMid { get { return rowAlong * ((rowLow.x + rowHigh.x) * .5f) + rowDown * ((rowLow.y + rowHigh.y) * .5f); } }
+        bool InRowBox(Vector2 p) { float a = Vector2.Dot(p, rowAlong), d = Vector2.Dot(p, rowDown); return a >= rowLow.x && a <= rowHigh.x && d >= rowLow.y && d <= rowHigh.y; }
         PaintObject RowFirst(PaintObject o)
         {
             if (o == null) return null;
@@ -220,38 +242,50 @@ namespace LiveryStudio
             if (o != null && o.rowCount == 0) { var q = Pair(o); o = q != null && q.rowCount > 0 ? q : null; }
             return o;
         }
-        bool RowBounds(PaintObject o, Rect view, out Rect box)
+        bool RowBounds(PaintObject o, Rect view)
         {
-            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue; int seen = 0;
+            Vector3 first = CentreOf(o).point, right = cam.transform.right;
+            // one row lies along its span; a block of rows along its own first axis
+            Vector3 lie = o.rowRows > 1 ? o.rowRight : o.rowRight * o.rowSpan.x + o.rowUp * o.rowSpan.y;
+            Vector2 along = Vector2.right;
+            if (lie.sqrMagnitude > 1e-6f && ToScreen(first, view, out Vector2 from) && ToScreen(first + lie.normalized * .5f, view, out Vector2 to) && (to - from).sqrMagnitude > 1) along = (to - from).normalized;
+            if (along.x < 0) along = -along;
+            Vector2 down = new Vector2(-along.y, along.x); float tilt = Mathf.Atan2(-along.y, along.x);
+            float a0 = float.MaxValue, d0 = float.MaxValue, a1 = float.MinValue, d1 = float.MinValue; int seen = 0;
             var members = RowCopies(o, false); members.Add(o);
-            // each member's size is laid out facing the camera round its centre: its own handles can hide behind the hull
-            Vector3 right = cam.transform.right, up = cam.transform.up;
             foreach (var m in members)
             {
-                Vector3 centre = CentreOf(m).point; float reach = Mathf.Abs(Mathf.Sin(m.rotation * Mathf.Deg2Rad)) + Mathf.Abs(Mathf.Cos(m.rotation * Mathf.Deg2Rad));
-                float hw = (m.rotation == 0 ? m.widthM : Mathf.Max(m.widthM, m.heightM) * reach) * .5f, hh = (m.rotation == 0 ? m.heightM : Mathf.Max(m.widthM, m.heightM) * reach) * .5f;
-                for (int h = 0; h < 4; h++)
-                    if (ToScreen(centre + right * (h == 0 || h == 3 ? -hw : hw) + up * (h < 2 ? -hh : hh), view, out Vector2 p)) { x0 = Mathf.Min(x0, p.x); y0 = Mathf.Min(y0, p.y); x1 = Mathf.Max(x1, p.x); y1 = Mathf.Max(y1, p.y); seen++; }
+                // each member's size is laid out facing the camera round its centre: its own handles can hide behind the hull
+                Vector3 centre = CentreOf(m).point;
+                if (!ToScreen(centre, view, out Vector2 p) || !ToScreen(centre + right * .5f, view, out Vector2 q)) continue;
+                float perMetre = (q - p).magnitude * 2, hw = m.widthM * .5f * perMetre, hh = m.heightM * .5f * perMetre, turn = m.rotation * Mathf.Deg2Rad - tilt;
+                float c = Mathf.Abs(Mathf.Cos(turn)), sn = Mathf.Abs(Mathf.Sin(turn)), reachAlong = hw * c + hh * sn, reachDown = hw * sn + hh * c;
+                float a = Vector2.Dot(p, along), d = Vector2.Dot(p, down);
+                a0 = Mathf.Min(a0, a - reachAlong); a1 = Mathf.Max(a1, a + reachAlong); d0 = Mathf.Min(d0, d - reachDown); d1 = Mathf.Max(d1, d + reachDown); seen++;
             }
-            box = seen > 0 ? Rect.MinMaxRect(x0 - 4, y0 - 4, x1 + 4, y1 + 4) : default(Rect);
-            return seen > 0;
+            if (seen == 0) return false;
+            rowAlong = along; rowDown = down; rowLow = new Vector2(a0 - 4, d0 - 4); rowHigh = new Vector2(a1 + 4, d1 + 4);
+            rowQuad[0] = along * rowLow.x + down * rowLow.y; rowQuad[1] = along * rowHigh.x + down * rowLow.y;
+            rowQuad[2] = along * rowHigh.x + down * rowHigh.y; rowQuad[3] = along * rowLow.x + down * rowHigh.y;
+            rowHandle = (rowQuad[0] + rowQuad[1]) * .5f - down * 26;
+            return true;
         }
         void DrawRowBox(PaintObject o, Rect view)
         {
             if (Event.current.type != EventType.Repaint) return;
-            rowRectFor = 0; rowBoxView = view; if (!RowBounds(o, view, out rowRect)) return; rowRectFor = o.id;
-            Widgets.Outline(rowRect, new Color(1f, .85f, .2f, .95f), 2);
-            foreach (var corner in RowCorners(rowRect)) { Widgets.Fill(new Rect(corner.x - 6, corner.y - 6, 12, 12), Color.black); Widgets.Fill(new Rect(corner.x - 5, corner.y - 5, 10, 10), Color.white); }
-            Vector2 turn = RowTurnHandle(rowRect); Line(new Vector2(turn.x, rowRect.yMin), turn, new Color(1f, .85f, .2f, .95f), 2);
-            Widgets.Fill(new Rect(turn.x - 7, turn.y - 7, 14, 14), Color.black); Widgets.Fill(new Rect(turn.x - 6, turn.y - 6, 12, 12), new Color(.3f, 1f, .45f));
+            rowRectFor = 0; rowBoxView = view; if (!RowBounds(o, view)) return; rowRectFor = o.id;
+            var gold = new Color(1f, .85f, .2f, .95f);
+            for (int i = 0; i < 4; i++) Line(rowQuad[i], rowQuad[(i + 1) % 4], gold, 2);
+            Line((rowQuad[0] + rowQuad[1]) * .5f, rowHandle, gold, 2);
+            foreach (var corner in rowQuad) { Widgets.Fill(new Rect(corner.x - 6, corner.y - 6, 12, 12), Color.black); Widgets.Fill(new Rect(corner.x - 5, corner.y - 5, 10, 10), Color.white); }
+            Widgets.Fill(new Rect(rowHandle.x - 7, rowHandle.y - 7, 14, 14), Color.black); Widgets.Fill(new Rect(rowHandle.x - 6, rowHandle.y - 6, 12, 12), new Color(.3f, 1f, .45f));
         }
-        static Vector2[] RowCorners(Rect r) { return new[] { new Vector2(r.xMin, r.yMin), new Vector2(r.xMax, r.yMin), new Vector2(r.xMax, r.yMax), new Vector2(r.xMin, r.yMax) }; }
         // 1 moves the row, 2 scales it, 3 turns it about its first object.
         bool RowDown(Vector2 mouse, Vector2 norm, Rect view)
         {
             if (tool != Tool.Select || PointMode) return false;
             var o = selected != null && selected.rowCount > 0 && rowRectFor == selected.id ? selected : null; int mode = 0;
-            if (o != null) { if ((RowTurnHandle(rowRect) - mouse).sqrMagnitude < 169) mode = 3; else foreach (var corner in RowCorners(rowRect)) if ((corner - mouse).sqrMagnitude < 144) mode = 2; if (mode == 0 && rowRect.Contains(mouse)) mode = 1; }
+            if (o != null) { if ((rowHandle - mouse).sqrMagnitude < 169) mode = 3; else foreach (var corner in rowQuad) if ((corner - mouse).sqrMagnitude < 144) mode = 2; if (mode == 0 && InRowBox(mouse)) mode = 1; }
             if (mode == 0)
             {
                 // a click on any image of a row takes the whole row
@@ -261,7 +295,7 @@ namespace LiveryStudio
             }
             selected = o; group = null; rowView = view; rowPress = mouse; rowMoved = false;
             if (!ToScreen(CentreOf(o).point, view, out rowCentre)) return true;
-            rowWidth = o.widthM; rowHeight = o.heightM; rowSpanAtPress = o.rowSpan; rowTurn = o.rotation; rowAngleAtPress = Mathf.Atan2(mouse.y - rowCentre.y, mouse.x - rowCentre.x) * Mathf.Rad2Deg; rowDrag = mode;
+            rowWidth = o.widthM; rowHeight = o.heightM; rowSpanAtPress = o.rowSpan; rowRightAtPress = o.rowRight; rowUpAtPress = o.rowUp; rowTurn = o.rotation; rowAngleAtPress = Mathf.Atan2(mouse.y - rowCentre.y, mouse.x - rowCentre.x) * Mathf.Rad2Deg; rowDrag = mode;
             return true;
         }
         void RowDragTo(Vector2 mouse)
@@ -282,7 +316,8 @@ namespace LiveryStudio
                 if (Event.current != null && Event.current.shift) turned = Mathf.Round(turned / 15f) * 15f;
                 float c = Mathf.Cos(turned * Mathf.Deg2Rad), sn = Mathf.Sin(turned * Mathf.Deg2Rad);
                 MarkObject(o); o.rotation = Mathf.DeltaAngle(0, rowTurn + turned);
-                o.rowSpan = new Vector2(rowSpanAtPress.x * c - rowSpanAtPress.y * sn, rowSpanAtPress.x * sn + rowSpanAtPress.y * c); MarkObject(o); SyncPair(o);
+                // the row's own axes turn, so a block of rows turns whole
+                o.rowRight = rowRightAtPress * c + rowUpAtPress * sn; o.rowUp = rowUpAtPress * c - rowRightAtPress * sn; MarkObject(o); SyncPair(o);
                 return;
             }
             Vector2 at = rowCentre + (mouse - rowPress);
