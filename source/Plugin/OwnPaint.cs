@@ -80,6 +80,18 @@ namespace LiveryStudio
         }
 
 
+        public static bool CanSplitSoft { get { return Active && cutoutShader != null && cutoutShader.isSupported; } }
+
+        // The fully opaque part of a soft picture, drawn through the solid shader. See docs/design-notes.md, "Blended and solid paint".
+        public static Material NewBodyMaterial(Texture texture, bool fullSkin, float spec, float gloss, float metal, Color tint, int order)
+        {
+            var m = NewMaterial(texture, 1, 0, fullSkin, spec, gloss, metal, tint, order, true);
+            m.SetFloat("_Cutoff", .97f);
+            return m;
+        }
+        // Puts a blended material just behind its solid body, so it shows only where the body has none.
+        public static void SetBehindBody(Material m) { m.SetFloat("_Push", .0002f); m.SetFloat("_PushPerMetre", .000005f); }
+
         // One material for up to four pictures; the vertex slot picks which one.
         public static Material NewBatchMaterial(Texture[] textures, bool fullSkin, float spec, float gloss, float metal, Color tint, int order)
         {

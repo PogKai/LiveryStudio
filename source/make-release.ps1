@@ -62,7 +62,7 @@ if ($fontItems.Count -gt 0) {
     }
 }
 
-foreach ($name in @('README.md', 'CHANGELOG.md', 'license.md', 'LICENSE-NOTES.md')) {
+foreach ($name in @('README.md', 'CHANGELOG.md', 'MODDING.md', 'license.md', 'LICENSE-NOTES.md')) {
     $file = Get-Item -LiteralPath (Join-Path $DocsRoot $name)
     $files.Add($name, $file.FullName)
     # Mod managers may keep only the mod folder.

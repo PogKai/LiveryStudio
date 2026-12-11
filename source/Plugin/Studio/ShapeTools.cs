@@ -122,6 +122,239 @@ namespace LiveryStudio
             return false;
         }
 
+        // Repeat: drag from the selected object to where the row ends; the row then follows that object as one. See docs/design-notes.md, "Repeat".
+        int repeatCount = 5, repeatRows = 1;
+        const int MaxRepeat = 100, MaxRepeatRows = 20;
+        bool repeatArmed, repeatDrag, repeatStarted; float repeatFilledAt; Vector2 repeatSpan; Vector3 repeatEye, repeatCentre, repeatRight, repeatUp, repeatFacing;
+        readonly Dictionary<int, PaintObject> rowSeen = new Dictionary<int, PaintObject>();
+        static readonly System.Reflection.FieldInfo[] objectFields = typeof(PaintObject).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
+
+        PaintObject ObjectById(int id) { foreach (var q in paintObjects) if (q.id == id) return q; return null; }
+        static void ClearRow(PaintObject o) { o.rowOf = o.rowCount = 0; o.rowRows = 1; }
+        static void KeepRow(PaintObject into, PaintObject from) { into.rowOf = from.rowOf; into.rowCount = from.rowCount; into.rowRows = from.rowRows; into.rowSpan = from.rowSpan; into.rowEye = from.rowEye; into.rowRight = from.rowRight; into.rowUp = from.rowUp; }
+        // The copies of a row on its own side, and with their mirrored partners.
+        List<PaintObject> RowCopies(PaintObject o, bool partners) { var list = new List<PaintObject>(); foreach (var q in paintObjects) if (q.rowOf == o.id || partners && q.rowOf == -o.id) list.Add(q); return list; }
+        void RemoveRow(PaintObject o) { foreach (var q in RowCopies(o, true)) { MarkObject(q); paintObjects.Remove(q); } }
+
+        // The span is measured on screen: metres right and up of the object's centre in the camera's plane, as the view stood when the drag began.
+        void RepeatAim(PaintObject o) { var t = cam.transform; repeatEye = t.position; repeatRight = t.right; repeatUp = t.up; repeatFacing = t.forward; repeatCentre = CentreOf(o).point + Shift; }
+        bool RepeatSpanAt(Vector2 norm, out Vector2 span)
+        {
+            span = Vector2.zero; Ray ray = ViewRay(norm);
+            float towards = Vector3.Dot(ray.direction, repeatFacing); if (towards < .05f) return false;
+            Vector3 d = ray.origin + ray.direction * (Vector3.Dot(repeatCentre - ray.origin, repeatFacing) / towards) - repeatCentre;
+            span = new Vector2(Vector3.Dot(d, repeatRight), Vector3.Dot(d, repeatUp));
+            return true;
+        }
+        // One row runs straight from the object to the end point; more rows fill the box between them.
+        static List<Vector2> RepeatOffsets(Vector2 span, int count, int rows)
+        {
+            var list = new List<Vector2>(); count = Mathf.Clamp(count, 1, MaxRepeat); rows = Mathf.Clamp(rows, 1, MaxRepeatRows);
+            if (rows == 1) { for (int i = 1; i < count; i++) list.Add(span * (i / (float)(count - 1))); return list; }
+            for (int j = 0; j < rows; j++) for (int i = 0; i < count; i++)
+                if (i + j > 0) list.Add(new Vector2(count > 1 ? span.x * i / (count - 1) : 0, span.y * j / (rows - 1)));
+            return list;
+        }
+        // Gives the object a row from the drag just made.
+        void RepeatFill(PaintObject o, Vector2 span, int count, int rows, bool again = false)
+        {
+            if (o == null) return;
+            if (o.ring != 0) { Warn("Unlink the radial copies before repeating."); return; }
+            var partner = Pair(o); if (o.reflected && partner != null) { o = partner; selected = o; }
+            if (!again) ObjectUndoPoint();
+            MarkObject(o); o.rowOf = 0; o.rowCount = Mathf.Clamp(count, 2, MaxRepeat); o.rowRows = Mathf.Clamp(rows, 1, MaxRepeatRows); o.rowSpan = span;
+            o.rowEye = repeatEye - repeatCentre; o.rowRight = repeatRight; o.rowUp = repeatUp;
+            RowFill(o, true);
+        }
+        // Rebuilds a row's copies from its first object. Each is placed where a ray from the remembered viewpoint meets the craft, like a fresh click there.
+        void RowFill(PaintObject o, bool say)
+        {
+            var offsets = RepeatOffsets(o.rowSpan, o.rowCount, o.rowRows);
+            float step = float.MaxValue; foreach (var at in offsets) if (at.sqrMagnitude > 1e-6f) step = Mathf.Min(step, at.magnitude);
+            Vector3 centre = CentreOf(o).point + Shift, eye = centre + o.rowEye;
+            var old = RowCopies(o, false); bool paired = Pair(o) != null;
+            foreach (var q in RowCopies(o, true)) if (q.rowOf < 0) { MarkObject(q); paintObjects.Remove(q); }
+            var taken = new List<Vector3> { centre - Shift }; int made = 0, unpaired = 0;
+            foreach (var at in offsets)
+            {
+                if (!Raycast(new Ray(eye, centre + o.rowRight * at.x + o.rowUp * at.y - eye), out Pick hit)) continue;
+                var c = o.Copy(); ClearRow(c); c.rowOf = o.id; c.pairId = 0; c.awaitsCopy = false;
+                if (!PlaceLike(c, o, hit, true)) continue;
+                Vector3 at3 = CentreOf(c).point; bool free = true;
+                foreach (var used in taken) if ((used - at3).sqrMagnitude < .0625f * step * step) { free = false; break; }
+                if (!free) continue;
+                taken.Add(at3);
+                // an existing copy keeps its place in the list, so nothing is taken away and put back
+                if (made < old.Count) { var was = old[made]; MarkObject(was); c.id = was.id; paintObjects[paintObjects.IndexOf(was)] = c; }
+                else { c.id = nextObjectId++; paintObjects.Add(c); }
+                MarkObject(c); made++;
+                if (paired) { if (AddMirrorObject(c, CentreOf(c)) != null) unpaired++; else { var twin = Pair(c); if (twin != null) { ClearRow(twin); twin.rowOf = -o.id; } } }
+            }
+            for (int i = made; i < old.Count; i++) { MarkObject(old[i]); paintObjects.Remove(old[i]); }
+            rowSeen[o.id] = o.Copy();
+            if (!say) return;
+            int asked = offsets.Count + 1;
+            status = (made + 1) + " in the row" + (made + 1 < asked ? " (" + (asked - made - 1) + " did not fit the surface)" : "") + (unpaired > 0 ? "; " + unpaired + " without a mirrored partner" : "") + ". Move or resize the first one and the row follows.";
+        }
+        // Puts an object at a pick as a fresh click there would: wrapped where the surface allows, flat under Auto where it does not.
+        bool PlaceLike(PaintObject c, PaintObject like, Pick hit, bool across)
+        {
+            var spot = default(WrapSpot);
+            if (like.wrap != null) { if (!TryWrap(hit, like.surfaceFit == ImageSurface.Wrap, out spot) && like.surfaceFit == ImageSurface.Wrap) return false; if (spot.wrap != null) hit = spot.anchor; }
+            c.view = hit.view; c.world = hit.point; c.normal = hit.normal; c.uv = hit.uv;
+            if (like.wrap == null) return true;
+            if (spot.wrap == null) { c.wrap = null; c.wrapOffset = Vector2.zero; c.wrapAcross = false; c.wing = default(WingFloor); return true; }
+            // across parts, so a copy on a joint is not cut off at it
+            c.wrap = spot.wrap; c.wrapOffset = spot.offset; c.wrapAcross = across || spot.fromWing;
+            c.wing = spot.fromWing ? spot.wing : c.wrapAcross && c.wrap.part != null ? FloorUnder(c) : default(WingFloor);
+            return true;
+        }
+
+        // ---------- the row's own box: one outline, dragged to move the row, its corners to scale it ----------
+        int rowDrag; Rect rowRect, rowView, rowBoxView; int rowRectFor; Vector2 rowPress, rowCentre; float rowWidth, rowHeight, rowTurn, rowAngleAtPress; Vector2 rowSpanAtPress; bool rowMoved;
+        static Vector2 RowTurnHandle(Rect r) { return new Vector2(r.center.x, r.yMin - 26); }
+        PaintObject RowFirst(PaintObject o)
+        {
+            if (o == null) return null;
+            if (o.rowOf != 0) o = ObjectById(Mathf.Abs(o.rowOf));
+            if (o != null && o.rowCount == 0) { var q = Pair(o); o = q != null && q.rowCount > 0 ? q : null; }
+            return o;
+        }
+        bool RowBounds(PaintObject o, Rect view, out Rect box)
+        {
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue; int seen = 0;
+            var members = RowCopies(o, false); members.Add(o);
+            // each member's size is laid out facing the camera round its centre: its own handles can hide behind the hull
+            Vector3 right = cam.transform.right, up = cam.transform.up;
+            foreach (var m in members)
+            {
+                Vector3 centre = CentreOf(m).point; float reach = Mathf.Abs(Mathf.Sin(m.rotation * Mathf.Deg2Rad)) + Mathf.Abs(Mathf.Cos(m.rotation * Mathf.Deg2Rad));
+                float hw = (m.rotation == 0 ? m.widthM : Mathf.Max(m.widthM, m.heightM) * reach) * .5f, hh = (m.rotation == 0 ? m.heightM : Mathf.Max(m.widthM, m.heightM) * reach) * .5f;
+                for (int h = 0; h < 4; h++)
+                    if (ToScreen(centre + right * (h == 0 || h == 3 ? -hw : hw) + up * (h < 2 ? -hh : hh), view, out Vector2 p)) { x0 = Mathf.Min(x0, p.x); y0 = Mathf.Min(y0, p.y); x1 = Mathf.Max(x1, p.x); y1 = Mathf.Max(y1, p.y); seen++; }
+            }
+            box = seen > 0 ? Rect.MinMaxRect(x0 - 4, y0 - 4, x1 + 4, y1 + 4) : default(Rect);
+            return seen > 0;
+        }
+        void DrawRowBox(PaintObject o, Rect view)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            rowRectFor = 0; rowBoxView = view; if (!RowBounds(o, view, out rowRect)) return; rowRectFor = o.id;
+            Widgets.Outline(rowRect, new Color(1f, .85f, .2f, .95f), 2);
+            foreach (var corner in RowCorners(rowRect)) { Widgets.Fill(new Rect(corner.x - 6, corner.y - 6, 12, 12), Color.black); Widgets.Fill(new Rect(corner.x - 5, corner.y - 5, 10, 10), Color.white); }
+            Vector2 turn = RowTurnHandle(rowRect); Line(new Vector2(turn.x, rowRect.yMin), turn, new Color(1f, .85f, .2f, .95f), 2);
+            Widgets.Fill(new Rect(turn.x - 7, turn.y - 7, 14, 14), Color.black); Widgets.Fill(new Rect(turn.x - 6, turn.y - 6, 12, 12), new Color(.3f, 1f, .45f));
+        }
+        static Vector2[] RowCorners(Rect r) { return new[] { new Vector2(r.xMin, r.yMin), new Vector2(r.xMax, r.yMin), new Vector2(r.xMax, r.yMax), new Vector2(r.xMin, r.yMax) }; }
+        // 1 moves the row, 2 scales it, 3 turns it about its first object.
+        bool RowDown(Vector2 mouse, Vector2 norm, Rect view)
+        {
+            if (tool != Tool.Select || PointMode) return false;
+            var o = selected != null && selected.rowCount > 0 && rowRectFor == selected.id ? selected : null; int mode = 0;
+            if (o != null) { if ((RowTurnHandle(rowRect) - mouse).sqrMagnitude < 169) mode = 3; else foreach (var corner in RowCorners(rowRect)) if ((corner - mouse).sqrMagnitude < 144) mode = 2; if (mode == 0 && rowRect.Contains(mouse)) mode = 1; }
+            if (mode == 0)
+            {
+                // a click on any image of a row takes the whole row
+                if (!Raycast(ViewRay(norm), out Pick p)) return false;
+                o = RowFirst(HitObject(p)); if (o == null) return false;
+                mode = 1;
+            }
+            selected = o; group = null; rowView = view; rowPress = mouse; rowMoved = false;
+            if (!ToScreen(CentreOf(o).point, view, out rowCentre)) return true;
+            rowWidth = o.widthM; rowHeight = o.heightM; rowSpanAtPress = o.rowSpan; rowTurn = o.rotation; rowAngleAtPress = Mathf.Atan2(mouse.y - rowCentre.y, mouse.x - rowCentre.x) * Mathf.Rad2Deg; rowDrag = mode;
+            return true;
+        }
+        void RowDragTo(Vector2 mouse)
+        {
+            var o = selected; if (o == null || o.rowCount == 0) { rowDrag = 0; return; }
+            if (!rowMoved) { if ((mouse - rowPress).sqrMagnitude < 9) return; ObjectUndoPoint(); rowMoved = true; }
+            if (rowDrag == 2)
+            {
+                float k = Mathf.Clamp((mouse - rowCentre).magnitude / Mathf.Max(1, (rowPress - rowCentre).magnitude), .1f, 10);
+                MarkObject(o); o.widthM = Mathf.Clamp(rowWidth * k, ObjectTransform.MinSize, ObjectTransform.MaxSize); o.heightM = Mathf.Clamp(rowHeight * k, ObjectTransform.MinSize, ObjectTransform.MaxSize);
+                o.rowSpan = rowSpanAtPress * (o.widthM / rowWidth); MarkObject(o); SyncPair(o);
+                return;
+            }
+            if (rowDrag == 3)
+            {
+                // the screen's y runs down, so a clockwise drag is a negative turn
+                float turned = -Mathf.DeltaAngle(rowAngleAtPress, Mathf.Atan2(mouse.y - rowCentre.y, mouse.x - rowCentre.x) * Mathf.Rad2Deg);
+                if (Event.current != null && Event.current.shift) turned = Mathf.Round(turned / 15f) * 15f;
+                float c = Mathf.Cos(turned * Mathf.Deg2Rad), sn = Mathf.Sin(turned * Mathf.Deg2Rad);
+                MarkObject(o); o.rotation = Mathf.DeltaAngle(0, rowTurn + turned);
+                o.rowSpan = new Vector2(rowSpanAtPress.x * c - rowSpanAtPress.y * sn, rowSpanAtPress.x * sn + rowSpanAtPress.y * c); MarkObject(o); SyncPair(o);
+                return;
+            }
+            Vector2 at = rowCentre + (mouse - rowPress);
+            if (!Raycast(ViewRay(new Vector2((at.x - rowView.x) / rowView.width, 1 - (at.y - rowView.y) / rowView.height)), out Pick hit)) return;
+            var moved = o.Copy(); if (!PlaceLike(moved, o, hit, o.wrapAcross)) return;
+            var partner = Pair(o); if (partner != null) { MarkObject(partner); paintObjects.Remove(partner); }
+            MarkObject(o); moved.pairId = 0; paintObjects[paintObjects.IndexOf(o)] = moved; selected = moved; MarkObject(moved);
+            if (partner != null) AddMirrorObject(moved, CentreOf(moved));
+        }
+
+        static bool SameObject(PaintObject a, PaintObject b) { foreach (var field in objectFields) if (!Equals(field.GetValue(a), field.GetValue(b))) return false; return true; }
+        // Keeps every row in step with its first object, and sends a click on a copy to that object.
+        void RowWatch()
+        {
+            if (repeatDrag) return;
+            if (selected != null && selected.rowOf != 0) { var first = ObjectById(Mathf.Abs(selected.rowOf)); if (first != null && first.rowCount > 0) selected = first; }
+            if (Time.realtimeSinceStartup - repeatFilledAt < .05f) return;
+            PaintObject changed = null;
+            foreach (var o in paintObjects) if (o.rowCount > 0 && !(rowSeen.TryGetValue(o.id, out var seen) && SameObject(o, seen))) { changed = o; break; }
+            if (changed == null) return;
+            RowFill(changed, false); repeatFilledAt = Time.realtimeSinceStartup;
+        }
+        void SetRowSize(PaintObject o, int count, int rows)
+        {
+            if (o == null || o.rowCount == 0) return;
+            Edit(o, () => { o.rowCount = Mathf.Clamp(count, 2, MaxRepeat); o.rowRows = Mathf.Clamp(rows, 1, MaxRepeatRows); }); RowFill(o, true);
+        }
+        void SplitRow(PaintObject o)
+        {
+            if (o == null || o.rowCount == 0) return; ObjectUndoPoint();
+            foreach (var q in RowCopies(o, true)) ClearRow(q); ClearRow(o); rowSeen.Remove(o.id);
+            status = "Split. Each one is now its own object.";
+        }
+
+        bool RepeatDown(Vector2 norm)
+        {
+            if (!repeatArmed) return false;
+            if (selected == null || IsTemplate(selected)) { repeatArmed = false; return false; }
+            RepeatAim(selected); repeatStarted = false; repeatDrag = RepeatSpanAt(norm, out repeatSpan);
+            return true;
+        }
+        // The copies themselves are placed while the pointer moves, so what shows is what stays.
+        void RepeatDragTo(Vector2 norm)
+        {
+            if (selected == null || !RepeatSpanAt(norm, out Vector2 span)) return;
+            // a pointer that has barely moved does not rebuild the row
+            if (repeatStarted && (span - repeatSpan).sqrMagnitude < .0001f) return;
+            if (span.magnitude < .02f || Time.realtimeSinceStartup - repeatFilledAt < .05f) { if (!repeatStarted) repeatSpan = span; return; }
+            repeatSpan = span; int count = selected.rowCount > 0 ? selected.rowCount : repeatCount, rows = selected.rowCount > 0 ? selected.rowRows : repeatRows;
+            RepeatFill(selected, span, count, rows, repeatStarted); repeatStarted = true; repeatFilledAt = Time.realtimeSinceStartup;
+        }
+        void RepeatUp()
+        {
+            if (!repeatDrag) return; repeatDrag = repeatArmed = false;
+            if (selected == null) return;
+            if (!repeatStarted) { status = "Drag further to set where the row ends."; repeatArmed = true; return; }
+            RowFill(selected, true);
+            Debug.Log("[Studio] repeat " + selected.name + ": span " + selected.rowSpan.ToString("F2") + " count " + selected.rowCount + " rows " + selected.rowRows + ", copies " + RowCopies(selected, false).Count);
+        }
+        void RepeatCancel() { if (repeatDrag && repeatStarted) Undo(); repeatArmed = repeatDrag = false; }
+        void DrawRepeatOverlay(Rect view)
+        {
+            if (Event.current.type == EventType.Repaint) RowWatch();
+            if (!repeatDrag || selected == null) return;
+            var gold = new Color(1, .85f, .2f, .95f);
+            Vector3 P(float x, float y) { return repeatCentre + repeatRight * x + repeatUp * y - Shift; }
+            if (!ToScreen(P(0, 0), view, out Vector2 a) || !ToScreen(P(repeatSpan.x, repeatSpan.y), view, out Vector2 b)) return;
+            if (repeatRows > 1 && ToScreen(P(repeatSpan.x, 0), view, out Vector2 c) && ToScreen(P(0, repeatSpan.y), view, out Vector2 d)) { Line(a, c, gold, 2); Line(c, b, gold, 2); Line(b, d, gold, 2); Line(d, a, gold, 2); }
+            else Line(a, b, gold, 2);
+            GUI.Label(new Rect(b.x + 12, b.y - 12, 220, 22), repeatSpan.magnitude.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " m");
+        }
+
         // Every linked copy becomes its own object, looking and sitting as it did.
         void Unlink(PaintObject o)
         {

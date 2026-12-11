@@ -37,6 +37,8 @@ namespace LiveryStudio
             public int shape; public Color fill = Color.white, outline = Color.black; public float shapeOutline;
             public float[] points; // free-form corners; always replaced, never changed in place, because undo shares it
             public bool renamed;
+            // A row: rowCount > 0 on its first object; a copy has rowOf = that object's id, a copy's mirrored partner the negative.
+            public int rowOf, rowCount, rowRows = 1; public Vector2 rowSpan; public Vector3 rowEye, rowRight, rowUp;
             public PaintObject Copy() { return (PaintObject)MemberwiseClone(); }
         }
 
@@ -462,7 +464,7 @@ namespace LiveryStudio
                 if (!TryWrap(hit, original.surfaceFit == ImageSurface.Wrap, out spot)) return "the other side can't wrap there (" + wrapRefusal + ")";
                 hit = spot.anchor;
             }
-            var copy = original.Copy(); copy.id = nextObjectId++; copy.pairId = 0; copy.ring = 0; copy.view = hit.view; copy.world = hit.point; copy.normal = hit.normal; copy.uv = hit.uv;
+            var copy = original.Copy(); ClearRow(copy); copy.id = nextObjectId++; copy.pairId = 0; copy.ring = 0; copy.view = hit.view; copy.world = hit.point; copy.normal = hit.normal; copy.uv = hit.uv;
             copy.wrap = spot.wrap; copy.wrapOffset = spot.offset; if (spot.fromWing) { copy.wrapAcross = true; copy.wing = spot.wing; }
             copy.pairId = original.id; original.pairId = copy.id;
             copy.hasSymmetry = original.hasSymmetry; copy.symPivot = original.symPivot; copy.symDirection = original.symDirection;
@@ -479,7 +481,7 @@ namespace LiveryStudio
         {
             if (o != null && o.ring != 0) { foreach (var member in Twins(o)) SyncRingMember(o, member); return; }
             var q = Pair(o); if (q == null) return; MarkObject(q);
-            Vector3 w = q.world, n = q.normal; Vector2 uv = q.uv; int view = q.view, id = q.id, pid = q.pairId; var copy = o.Copy(); copy.id = id; copy.pairId = pid; copy.world = w; copy.normal = n; copy.uv = uv; copy.view = view; copy.wrap = q.wrap; copy.wrapOffset = q.wrapOffset; copy.name = o.name; Mirrorize(copy, o);
+            Vector3 w = q.world, n = q.normal; Vector2 uv = q.uv; int view = q.view, id = q.id, pid = q.pairId; var copy = o.Copy(); copy.id = id; copy.pairId = pid; copy.world = w; copy.normal = n; copy.uv = uv; copy.view = view; copy.wrap = q.wrap; copy.wrapOffset = q.wrapOffset; copy.name = o.name; KeepRow(copy, q); Mirrorize(copy, o);
             int i = paintObjects.IndexOf(q); paintObjects[i] = copy; if (selected == q) selected = copy; MarkObject(copy);
         }
         void MovePair(PaintObject o)
@@ -502,7 +504,7 @@ namespace LiveryStudio
         }
         void DeleteObject(PaintObject o)
         {
-            if (o == null) return; ObjectUndoPoint(); var twins = Twins(o); MarkObject(o); paintObjects.Remove(o); foreach (var q in twins) { MarkObject(q); paintObjects.Remove(q); }
+            if (o == null) return; ObjectUndoPoint(); var twins = Twins(o); if (o.rowCount > 0) RemoveRow(o); foreach (var q in twins) if (q.rowCount > 0) RemoveRow(q); MarkObject(o); paintObjects.Remove(o); foreach (var q in twins) { MarkObject(q); paintObjects.Remove(q); }
             if (selected == o || twins.Contains(selected)) selected = null;
         }
         void DuplicateObject(PaintObject o)
@@ -519,6 +521,7 @@ namespace LiveryStudio
             if (o == null) return; EndSheetTransform(true); bool ownStroke = stroke == null; if (ownStroke) BeginStroke();
             ObjectUndoPoint();
             var twins = Twins(o);
+            foreach (var first in new List<PaintObject>(twins) { o }) if (first.rowCount > 0) foreach (var q in RowCopies(first, true)) BakeObjectPixels(q);
             BakeObjectPixels(o);
             foreach (var q in twins) BakeObjectPixels(q);
             if (selected == o || twins.Contains(selected)) selected = null;
@@ -635,6 +638,7 @@ namespace LiveryStudio
         void DrawSelection(Rect view)
         {
             var o = selected; if (!IsObjectTool(tool) || PointMode || o == null || !o.visible || o.src == null) return;
+            if (o.rowCount > 0) { DrawRowBox(o, view); return; }
             if (o.wrap != null)
             {
                 if (o.wrap.part == null || Event.current.type != EventType.Repaint) return;
@@ -677,7 +681,7 @@ namespace LiveryStudio
         }
         int HandleAt(Vector2 mouse, Rect view)
         {
-            if (PointMode || selected == null || !selected.visible || selected.src == null) return -1;
+            if (PointMode || selected == null || !selected.visible || selected.src == null || selected.rowCount > 0) return -1;
             int best = -1; float bd = 11;
             for (int h = 0; h <= (cropMode ? 7 : 8); h++)
             {
@@ -771,10 +775,14 @@ namespace LiveryStudio
         bool LoadImageInto(PaintObject o, string file)
         {
             Color32[] pixels; int w, h; string error; if (!ReadPictureFile(file, out pixels, out w, out h, out error)) { objectStatus = fileError = error; Debug.LogWarning("[Studio] picture refused: " + Path.GetFileName(file) + ": " + error); return false; }
+            SetPicture(o, pixels, w, h, file);
+            return true;
+        }
+        void SetPicture(PaintObject o, Color32[] pixels, int w, int h, string file)
+        {
             o.src = pixels; o.sw = w; o.sh = h; o.path = file; o.heightM = o.widthM * h / w;
             if (o.heightM > ObjectTransform.MaxSize) { o.widthM *= ObjectTransform.MaxSize / o.heightM; o.heightM = ObjectTransform.MaxSize; } // very tall pictures start within the size limit
             if (!o.renamed) o.name = "Image: " + Path.GetFileName(file); objectStatus = "Loaded " + Path.GetFileName(file) + " (" + w + " x " + h + ").";
-            return true;
         }
 
         // ---------- saving objects in the livery file ----------
@@ -794,6 +802,8 @@ namespace LiveryStudio
             }
             if (Wraps(o.kind)) { n.AddValue("surfaceFit", o.surfaceFit); n.AddValue("wrapAcross", o.wrapAcross); if (o.wing.On) { n.AddValue("wingPoint", ConfigNode.WriteVector(o.wing.Point)); n.AddValue("wingNormal", ConfigNode.WriteVector(o.wing.Normal)); } }
             n.AddValue("world", ConfigNode.WriteVector(o.world)); n.AddValue("normal", ConfigNode.WriteVector(o.normal)); n.AddValue("size", ConfigNode.WriteVector(new Vector2(o.widthM, o.heightM)));
+            if (o.rowOf != 0) n.AddValue("rowOf", o.rowOf);
+            if (o.rowCount > 0) { n.AddValue("rowCount", o.rowCount); n.AddValue("rowRows", o.rowRows); n.AddValue("rowSpan", ConfigNode.WriteVector(o.rowSpan)); n.AddValue("rowEye", ConfigNode.WriteVector(o.rowEye)); n.AddValue("rowRight", ConfigNode.WriteVector(o.rowRight)); n.AddValue("rowUp", ConfigNode.WriteVector(o.rowUp)); }
             n.AddValue("paintBehind", o.paintBehind); n.AddValue("rotation", Flt(o.rotation)); n.AddValue("opacity", Flt(o.opacity)); n.AddValue("flipH", o.flipH); n.AddValue("flipV", o.flipV); if (o.awaitsCopy) n.AddValue("awaitsCopy", true); if (o.mirrorArt) n.AddValue("mirrorArt", true); if (o.reflected) n.AddValue("reflected", true); n.AddValue("lockAspect", o.lockAspect);
             n.AddValue("crop", ConfigNode.WriteVector(new Vector4(o.cropL, o.cropR, o.cropT, o.cropB))); n.AddValue("tint", ConfigNode.WriteColor(o.tint)); n.AddValue("useTint", o.useTint);
             n.AddValue("matSpec", Flt(pm.spec)); n.AddValue("matGloss", Flt(pm.gloss)); n.AddValue("matMetal", Flt(pm.metal));
@@ -867,6 +877,13 @@ namespace LiveryStudio
             o.surfaceFit = Enum.TryParse(n.GetValue("surfaceFit"), out ImageSurface fit) && Enum.IsDefined(typeof(ImageSurface), fit) ?
                 fit : o.wrap != null ? ImageSurface.Wrap : ImageSurface.Flat;
             o.wrapAcross = B(n, "wrapAcross", false);
+            int.TryParse(n.GetValue("rowOf"), out o.rowOf);
+            if (int.TryParse(n.GetValue("rowCount"), out o.rowCount) && o.rowCount > 0 && n.HasValue("rowSpan") && n.HasValue("rowEye") && n.HasValue("rowRight") && n.HasValue("rowUp"))
+            {
+                if (!int.TryParse(n.GetValue("rowRows"), out o.rowRows)) o.rowRows = 1;
+                o.rowSpan = ConfigNode.ParseVector2(n.GetValue("rowSpan")); o.rowEye = ConfigNode.ParseVector3(n.GetValue("rowEye")); o.rowRight = ConfigNode.ParseVector3(n.GetValue("rowRight")); o.rowUp = ConfigNode.ParseVector3(n.GetValue("rowUp"));
+            }
+            else o.rowCount = 0;
             if (n.HasValue("wingPoint") && n.HasValue("wingNormal"))
                 o.wing = new WingFloor { On = true, Point = ConfigNode.ParseVector3(n.GetValue("wingPoint")), Normal = ConfigNode.ParseVector3(n.GetValue("wingNormal")) };
         }

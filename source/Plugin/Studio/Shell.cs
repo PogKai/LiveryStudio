@@ -139,7 +139,7 @@ namespace LiveryStudio
                 case Command.Delete: if (PolygonDrawing) RemovePolyPoint(polyPicked); else if (freePoints.Count > 0) RemoveFreePoint(); else if (PointMode) RemoveCorner(vertexPicked); else if (selected != null) { DeleteObject(selected); Touch(); } break;
                 case Command.NudgeLeft: Nudge(shift ? -.1f : -.01f, 0); break; case Command.NudgeRight: Nudge(shift ? .1f : .01f, 0); break;
                 case Command.NudgeUp: Nudge(0, shift ? .1f : .01f); break; case Command.NudgeDown: Nudge(0, shift ? -.1f : -.01f); break;
-                case Command.Cancel: if (pasteOnClick) { pasteOnClick = false; status = "Paste cancelled."; } else if (xf != null) EndSheetTransform(false); else if (!CancelDrag()) { if (PolygonDrawing) CancelPoly(); else if (menu != null || fontsOpen || shapesOpen || symmetryOpen) { menu = null; fontsOpen = shapesOpen = symmetryOpen = false; } else if (cropMode) cropMode = false; else if (chainActive) EndChain(); else if (PointMode) LeavePointMode(); else { selected = null; group = null; } } break;
+                case Command.Cancel: if (repeatArmed || repeatDrag) { RepeatCancel(); status = "Repeat cancelled."; } else if (pasteOnClick) { pasteOnClick = false; status = "Paste cancelled."; } else if (xf != null) EndSheetTransform(false); else if (!CancelDrag()) { if (PolygonDrawing) CancelPoly(); else if (menu != null || fontsOpen || shapesOpen || symmetryOpen) { menu = null; fontsOpen = shapesOpen = symmetryOpen = false; } else if (cropMode) cropMode = false; else if (chainActive) EndChain(); else if (PointMode) LeavePointMode(); else { selected = null; group = null; } } break;
                 case Command.Open: OpenExplorer(); break; case Command.Save: Save(); break; case Command.SaveAs: AskSaveAs(SaveNow); break;
                 case Command.Crop: if (selected == null) { status = "Select an object to crop it."; break; } if (tool != Tool.Select) SetTool(Tool.Select); cropMode = !cropMode; break;
                 case Command.Frame: FrameCraft(); break;
@@ -166,7 +166,7 @@ namespace LiveryStudio
         static bool IsFillTool(Tool t) { return t == Tool.Fill || t == Tool.FillPart || t == Tool.FillAll || t == Tool.Gradient || t == Tool.Band || t == Tool.Camo; }
         void SetTool(Tool next)
         {
-            pasteOnClick = false;
+            pasteOnClick = false; repeatArmed = repeatDrag = false;
             if (next == tool) return;
             FinishDrag(); EndPins(); chainActive = false; if (next != Tool.Select) EndSheetTransform(true); group = null; CancelFree(); CancelPoly(); LeavePointMode(); if (ui != null) ui.CancelEdit(); renaming = null; renamingSheet = null; tool = next; fontsOpen = false; shapesOpen = false; colourTarget = ColourTarget.Paint; if (next != Tool.Select) cropMode = false;
             if (IsFillTool(next) && next != Tool.Gradient && next != Tool.Band && next != Tool.Camo) lastFill = next;
@@ -239,7 +239,8 @@ namespace LiveryStudio
             if (ui.IconButton(new Rect(layout.Width - 38, 6, 26, 26), Icon.Close, "Close the studio")) RequestClose();
         }
 
-        void OpenMenu(string name, float x) { menu = name; menuX = x; fontsOpen = false; shapesOpen = false; popup = MenuRect(MenuItems(name)); }
+        void OpenMenu(string name, float x, float y = StudioLayout.TopBar - 2) { menu = name; menuX = x; menuY = y; fontsOpen = false; shapesOpen = false; popup = MenuRect(MenuItems(name)); }
+        float menuY;
         float menuShortcuts;
         Rect MenuRect(List<MenuItem> items)
         {
@@ -251,12 +252,13 @@ namespace LiveryStudio
             }
             menuShortcuts = key > 0 ? key + 8 : 0;
             float width = Mathf.Min(Mathf.Max(300, label + menuShortcuts + 66), layout.Width - 8);
-            return new Rect(Mathf.Max(4, Mathf.Min(menuX, layout.Width - width - 4)), StudioLayout.TopBar - 2, width, Mathf.Min(h, layout.Height - 60));
+            return new Rect(Mathf.Max(4, Mathf.Min(menuX, layout.Width - width - 4)), menuY, width, Mathf.Min(h, layout.Height - 60));
         }
 
         List<MenuItem> MenuItems(string name)
         {
             var painter = LiveryPainter.Instance; var items = new List<MenuItem>();
+            if (name == SourcesMenu) { for (int i = sourcesInline; i < StudioApi.Sources.Count; i++) { var s = StudioApi.Sources[i]; items.Add(Item(s.Label, () => OpenSource(s))); } return items; }
             if (name == "File")
             {
                 items.Add(Item("New livery", () => SwitchLivery(p => NewSteps(p))));
@@ -501,6 +503,7 @@ namespace LiveryStudio
                     if (ui.Segments(new Rect(x, y, 260, 28), new[] { "Keep editable", "Stamp into paint" }, 0, new[] { "The picture stays an object you can edit", "Each click paints the picture on (Shift+P)" }) == 1) SetTool(Tool.Stamp);
                     x += 276; if (ui.Button(new Rect(x, y, 140, 28), "Choose image...", "Pick a PNG or JPG")) ChooseImage(false); x += 156;
                     if (NativeFileDialog.Available) { if (ui.Button(new Rect(x, y, 100, 28), "Library...", "Pick from the included stamps")) OpenLibrary(false); x += 116; }
+                    x = SourceButtons(x, y, 16);
                 }
             }
             else if (tool == Tool.Stamp)
@@ -508,6 +511,7 @@ namespace LiveryStudio
                 if (ui.Segments(new Rect(x, y, 260, 28), new[] { "Keep editable", "Stamp into paint" }, 1) == 0) SetTool(Tool.Image); x += 276;
                 if (ui.Button(new Rect(x, y, 140, 28), "Choose image...", "Pick a PNG or JPG")) ChooseImage(true); x += 156;
                 if (NativeFileDialog.Available) { if (ui.Button(new Rect(x, y, 100, 28), "Library...", "Pick from the included stamps")) OpenLibrary(true); x += 116; }
+                x = SourceButtons(x, y, mirror && !RadialOn ? 836 : 692);
                 ui.Number("stampWidth", new Rect(x, y + 2, 220, 24), "Width", ref stampSize, new Widgets.Range(ObjectTransform.MinSize, ObjectTransform.MaxSize, " m", "0.00", 1, true), 44); x += 232;
                 ui.Number("stampAngle", new Rect(x, y + 2, 210, 24), "Angle", ref stampRotation, new Widgets.Range(-180, 180, "°", "0"), 42); x += 222;
                 ui.Number("stampOpacity", new Rect(x, y + 2, 210, 24), "Opacity", ref opacity, new Widgets.Range(.05f, 1, " %", "0", 100), 52); x += 222;

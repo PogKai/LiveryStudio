@@ -385,6 +385,17 @@ namespace LiveryStudio
                 if (ui.Number("cropB", new Rect(4, y, w, 24), "Crop bottom", ref b, cropRange)) Edit(o, () => o.cropB = Mathf.Min(b, .95f - o.cropT)); y += 30;
             }
             if (ui.Button(new Rect(4, y, w, 24), "Use the current material", "Gives this object the material set in the Material panel")) { gestureOpen = false; byte m = CurrentMaterial(); Edit(o, () => o.mat = m); } y += 30;
+            if (o.ring == 0)
+            {
+                bool row = o.rowCount > 0;
+                Widgets.Dim(new Rect(4, y, w, 20), row ? "Repeat: this row moves and changes as one" : "Repeat"); y += 22;
+                float count = row ? o.rowCount : repeatCount; if (ui.Number("repeatCount", new Rect(4, y, w, 24), "Count", ref count, new Widgets.Range(2, 40, "", "0"))) { int n = Mathf.Clamp(Mathf.RoundToInt(count), 2, MaxRepeat); if (row) { if (n != o.rowCount) SetRowSize(o, n, o.rowRows); } else repeatCount = n; } y += 28;
+                float rows = row ? o.rowRows : repeatRows; if (ui.Number("repeatRows", new Rect(4, y, w, 24), "Rows", ref rows, new Widgets.Range(1, 8, "", "0"))) { int n = Mathf.Clamp(Mathf.RoundToInt(rows), 1, MaxRepeatRows); if (row) { if (n != o.rowRows) SetRowSize(o, o.rowCount, n); } else repeatRows = n; } y += 28;
+                if (ui.Button(new Rect(4, y, w, 24), repeatArmed ? "Now drag on the aircraft..." : row ? "Drag the row out again" : "Drag out a row", "Then drag on the aircraft from this object to where the row should end. The copies appear as you drag, exactly where they will stay. Count objects fill that length evenly, this one included. Afterwards the row follows this object: move, resize or recolour it and the rest follow. With more than one row the drag sets the far corner of a box.", repeatArmed)) { repeatArmed = !repeatArmed; if (repeatArmed) status = "Drag from the object to where the row should end. Esc cancels."; }
+                y += 28;
+                if (row) { if (ui.Button(new Rect(4, y, w, 24), "Split the row", "Make every one its own object, so they move and change separately. Undo joins them again.")) { gestureOpen = false; SplitRow(o); } y += 28; }
+                y += 2;
+            }
         }
         void PropertySwatch(float x, float y, string label, Color value, ColourTarget which)
         {

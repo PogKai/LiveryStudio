@@ -19,7 +19,7 @@ namespace LiveryStudio
             public string data = "";
             // runtime
             public Part parentPart; public GameObject root; public Material material; public Texture2D texture; public Picture picture;
-            public Piece leader; public bool solid, batchMaterial; public readonly List<Baked> baked = new List<Baked>();
+            public Piece leader; public Material body; public bool solid, batchMaterial; public readonly List<Baked> baked = new List<Baked>();
             public Shape shape; public readonly List<PaintTarget> targets = new List<PaintTarget>(); public readonly List<Mesh> meshes = new List<Mesh>();
             public Vector3 cullCentre; public float cullRadius; // bounding sphere, centre in parent space
             public bool IsBase { get { return element == "Base" || element == "Base paint"; } }
@@ -370,6 +370,7 @@ namespace LiveryStudio
         {
             ClearGeometry(p);
             if (p.material != null) Destroy(p.material); p.material = null;
+            if (p.body != null) Destroy(p.body); p.body = null;
             if (!ReferenceEquals(p.texture, null)) Release(p.data); p.texture = null; p.picture = null;
         }
 
@@ -538,6 +539,11 @@ namespace LiveryStudio
             bool solid = p.opacity >= .999f && !(p.picture != null && p.picture.soft);
             p.solid = solid && OwnPaint.CanBatch;
             if (!p.solid && p.material == null) p.material = OwnPaint.NewMaterial(p.texture, p.opacity, p.cutoff, p.fullSkin, p.spec, p.gloss, p.metal, PaintKit.ParseTint(p.tint), p.order, solid);
+            if (!solid && p.body == null && p.opacity >= .999f && OwnPaint.CanSplitSoft)
+            {
+                p.body = OwnPaint.NewBodyMaterial(p.texture, p.fullSkin, p.spec, p.gloss, p.metal, PaintKit.ParseTint(p.tint), p.order);
+                OwnPaint.SetBehindBody(p.material);
+            }
             p.parentPart = parent;
             p.root = new GameObject("LiveryPiece"); p.root.transform.SetParent(parent.transform, false);
             p.root.transform.localPosition = p.pos; p.root.transform.localRotation = p.rot;
@@ -610,6 +616,7 @@ namespace LiveryStudio
                         if (transform == null) { p.targets.RemoveAt(i); continue; }
                         if (cull && !target.bounds.IsVisible(transform, renderPlanes)) continue;
                         Graphics.DrawMesh(target.mesh, transform.localToWorldMatrix, p.material, 0, camera, 0, p.parentPart.mpb, false, true);
+                        if (p.body != null) Graphics.DrawMesh(target.mesh, transform.localToWorldMatrix, p.body, 0, camera, 0, p.parentPart.mpb, false, true);
                     }
                 }
             }

@@ -1015,6 +1015,8 @@ namespace LiveryStudio
                 if (e.button == 0)
                 {
                     if (pasteOnClick) { PasteAtPointer(mouse); e.Use(); return; }
+                    if (RepeatDown(Norm(mouse))) { e.Use(); return; }
+                    if (RowDown(mouse, Norm(mouse), view)) { e.Use(); return; }
                     if (tool == Tool.Camo) { CamoDown(Norm(mouse)); e.Use(); return; }
                     if (PinDown(mouse, Norm(mouse), view)) { e.Use(); return; }
                     if (MatchDown(Norm(mouse))) { e.Use(); return; }
@@ -1035,7 +1037,9 @@ namespace LiveryStudio
             }
             else if (e.type == EventType.MouseDrag)
             {
-                if (polyDrag >= 0) { PolyDragTo(Norm(mouse)); e.Use(); }
+                if (repeatDrag) { RepeatDragTo(Norm(mouse)); e.Use(); }
+                else if (rowDrag != 0) { RowDragTo(mouse); e.Use(); }
+                else if (polyDrag >= 0) { PolyDragTo(Norm(mouse)); e.Use(); }
                 else if (freeHeld) { FreeDrag(Norm(mouse), e.shift); e.Use(); }
                 else if (vertexDrag >= 0) { DragVertex(Norm(mouse), e.shift); e.Use(); }
                 else if (pinDrag != null) { DragPin(Norm(mouse)); e.Use(); }
@@ -1055,6 +1059,7 @@ namespace LiveryStudio
             {
                 if (e.button == 1) PolyRightUp(); polyDrag = -1;
                 CamoUp(Norm(mouse)); freeHeld = false; EndVertex(); EndGroupDrag(); EndFitBoxDrag(); EndPinDrag(); sheetDrag = -1;
+                RepeatUp(); rowDrag = 0;
                 AddAwaitedCopy();
                 if (stroking) StrokeUp(Norm);
                 if (lineActive || gradDrag) ToolMouseUp(mouse, Norm);

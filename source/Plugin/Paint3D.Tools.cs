@@ -148,7 +148,7 @@ namespace LiveryStudio
         }
         void DrawToolOverlays(Rect view)
         {
-            DrawStrokeGuides(view);
+            DrawStrokeGuides(view); DrawRepeatOverlay(view);
             if (lineActive) { Line(lineStartMouse, lineEndMouse, new Color(1, 1, 1, .5f), 1); GUI.Label(new Rect(lineEndMouse.x + 10, lineEndMouse.y - 12, 120, 22), lineLength.ToString("0.00", CultureInfo.InvariantCulture) + " m"); }
             if (gradDrag)
             {

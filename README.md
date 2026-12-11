@@ -87,6 +87,8 @@ KSP 1.12.x · no dependencies · to upgrade, copy the new folder over the old on
 
 * Tested on Windows with KSP 1.12.5. The Linux and macOS shader bundles are built but untested
 * **Choose image...**, ZIP import and font import open your system's file dialog (Windows, macOS, or Linux with `zenity` or `kdialog`), or the built-in browser where none is available. **Library...** opens the included stamps
+* **Repeat:** select a placed image, text or shape, press **Drag out a row** in Properties and drag on the aircraft. The copies fill the drag evenly and the row then moves, scales and turns as one box
+* Mods that make pictures can add their own button beside **Choose image...**. Such a button and the window it opens belong to that mod; Livery Studio only receives the picture. Mod authors: see [MODDING](MODDING.md)
 * Optional: with **Textures Unlimited** and **TURD** installed, fills can also recolour parts and paint can use materials
 * A craft's paint is held by one added part, however much of it there is
 
@@ -123,7 +125,7 @@ Third-party artwork and the bundled font keep their own terms.
 
 ## Building from source
 
-`.\source\package.ps1 -Version 1.0.2 -KSP "<your KSP folder>"` builds the plugin and the release zip into `dist/`. The shader bundles in `GameData/LiveryStudio/Shaders/` are included ready to use; their source is in `source/Shaders/` and targets Unity 2019.4.18f1 (KSP 1.12).
+`.\source\package.ps1 -Version 1.0.3 -KSP "<your KSP folder>"` builds the plugin and the release zip into `dist/`. The shader bundles in `GameData/LiveryStudio/Shaders/` are included ready to use; their source is in `source/Shaders/` and targets Unity 2019.4.18f1 (KSP 1.12).
 
 <br>
 

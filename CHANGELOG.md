@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3
+
+* Other mods can add a button beside **Choose image...** and hand a picture to the studio, which you then click onto the aircraft. The picture is saved with the livery, so the other mod is not needed afterwards. For mod authors: [MODDING](MODDING.md)
+* **Repeat:** select a placed image, text or shape, press "Drag out a row" in Properties and drag on the aircraft from the object to where the row should end. The copies appear as you drag, exactly where they will stay; Count objects fill that length evenly, follow the surface and carry across part joints, each with its mirrored partner. The row then has one box and acts as one: drag inside the box to move it, drag a corner to scale it, drag the green handle above it to turn it, restyle it in Properties, change Count or Rows to refill it, or press "Split the row" to free them. A row of airliner windows takes one placement and one drag
+* Fixed soft-edged paint (a brush below 100 % hardness, gradients) looking washed out, dark or shiny in flight with the Deferred renderer installed. The solid part of such paint is now lit like all other paint; only the faded edge is blended
+
 ## 1.0.2
 
 * Fitting a livery to another aircraft is now two steps: one box moves and resizes the whole livery on every side, then each marking is placed in turn
