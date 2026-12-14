@@ -965,7 +965,7 @@ namespace LiveryStudio
                 var area = StudioLayout.Make(Screen.width, Screen.height, uiSize, colourOpen, materialOpen, MaterialShaders);
                 FitRender(Mathf.RoundToInt(area.View.w * area.Scale), Mathf.RoundToInt(area.View.h * area.Scale));
                 if (frameWhenSized) { frameWhenSized = false; FrameCraft(); }
-                ReleaseStuckDrags(); AutosaveTick(); RenderPending(); RedrawImported(); RedrawTransform(); RenderPoints(); LoadOneThumb(); LoadExplorerThumbnail(); RenderOneSample(); UpdateMaskDisplay(); UpdateFillPreview();
+                ReleaseStuckDrags(); LearnMouseScale(); OrbitFromAxes(area.Scale); AutosaveTick(); RenderPending(); RedrawImported(); RedrawTransform(); RenderPoints(); LoadOneThumb(); LoadExplorerThumbnail(); RenderOneSample(); UpdateMaskDisplay(); UpdateFillPreview();
             }
             UpdateCamera(); UpdateBall();
         }
@@ -1052,7 +1052,7 @@ namespace LiveryStudio
                 {
                     StrokeDrag(mouse, e.shift, view, Norm); e.Use();
                 }
-                else if (orbiting) { if (e.delta.sqrMagnitude > 4) polyRightMoved = true; yaw += e.delta.x * .4f; pitch += e.delta.y * .4f; e.Use(); }
+                else if (orbiting) e.Use(); // turned in Update from raw mouse motion (OrbitInput.cs)
                 else if (panning) { target -= (cam.transform.right * e.delta.x - cam.transform.up * e.delta.y) * dist * .0012f; e.Use(); }
             }
             else if (e.type == EventType.MouseUp)
