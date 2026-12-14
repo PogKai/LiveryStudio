@@ -20,7 +20,8 @@ namespace LiveryStudio
                 if (failed) return false;
                 switch (Application.platform)
                 {
-                    case RuntimePlatform.WindowsPlayer: return true;
+                    // in fullscreen the dialog's focus change minimises the game while the dialog blocks it, so it can never come back
+                    case RuntimePlatform.WindowsPlayer: return !Screen.fullScreen;
                     case RuntimePlatform.OSXPlayer: return File.Exists("/usr/bin/osascript");
                     case RuntimePlatform.LinuxPlayer: return (tool ?? (tool = FindTool())) != "";
                     default: return false;
