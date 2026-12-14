@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4
+
+* Right-drag orbit in the studio no longer stalls when another mod holds the cursor still while the right button is down (WasdEditorCameraContinued does this on Windows). The view turns at the same speed with or without such a mod
+* In fullscreen, choosing an image opens the studio's own image browser instead of the Windows file dialog, which could minimise the game behind it and leave it unable to come back. In windowed mode the Windows dialog is used as before
+
 ## 1.0.3
 
 * Other mods can add a button beside **Choose image...** and hand a picture to the studio, which you then click onto the aircraft. The picture is saved with the livery, so the other mod is not needed afterwards. For mod authors: [MODDING](MODDING.md)

@@ -125,7 +125,7 @@ Third-party artwork and the bundled font keep their own terms.
 
 ## Building from source
 
-`.\source\package.ps1 -Version 1.0.3 -KSP "<your KSP folder>"` builds the plugin and the release zip into `dist/`. The shader bundles in `GameData/LiveryStudio/Shaders/` are included ready to use; their source is in `source/Shaders/` and targets Unity 2019.4.18f1 (KSP 1.12).
+`.\source\package.ps1 -Version 1.0.4 -KSP "<your KSP folder>"` builds the plugin and the release zip into `dist/`. The shader bundles in `GameData/LiveryStudio/Shaders/` are included ready to use; their source is in `source/Shaders/` and targets Unity 2019.4.18f1 (KSP 1.12).
 
 <br>
 
