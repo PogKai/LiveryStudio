@@ -34,10 +34,18 @@ public class SendToLiveryStudio : MonoBehaviour
 
     void Start()
     {
-        var api = Type.GetType("LiveryStudio.StudioApi, LiveryStudio");
+        var api = FindApi();
         if (api == null) return; // Livery Studio is not installed, or is older than this hook
         offer = api.GetMethod("OfferImage");
         api.GetMethod("AddImageSource").Invoke(null, new object[] { "my-mod", "My pictures", "Pick a picture from My Mod", (Action)OpenMyWindow });
+    }
+
+    // Looked up among KSP's loaded add-ons: Type.GetType would make KSP log "Cannot resolve assembly" when Livery Studio is missing.
+    static Type FindApi()
+    {
+        foreach (var loaded in AssemblyLoader.loadedAssemblies)
+            if (loaded.name == "LiveryStudio") return loaded.assembly.GetType("LiveryStudio.StudioApi");
+        return null;
     }
 
     void OpenMyWindow() { /* show your own picker; call Send when the player chooses */ }
